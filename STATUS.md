@@ -30,13 +30,18 @@
 
 ## Loading and sidebar
 
-- Charts load three years of regular-session candles. The cache carries completed sessions across days when an overlapping session matches the feed.
+- Charts start with four years of regular-session candles and extend when the viewport approaches the left edge. The cache carries completed sessions across days when an overlapping session matches the feed.
 - Loading overlays identify the requested ticker and range. Extended-hours quotes and Yahoo Finance fundamentals load separately.
 - The sidebar includes the fields from the existing scrutiny scripts. The annual liabilities-to-equity calculation is explicitly labeled. Finnhub is an optional market-cap fallback.
 
+## Accounts and fundamentals
+
+- Email/password signup, login and logout on the local server. The first account in each mode inherits the existing drawing file. Other accounts use isolated drawing files.
+- Fundamental colors compare enterprise value with market cap and debt with cash. Liabilities/equity and current ratio use the requested thresholds.
+
 ## Verified in the development environment
 
-- Python compilation, frontend startup and drawing round trip with a stub chart adapter, and eleven Python regression tests.
+- Python compilation, frontend startup and drawing round trip with a stub chart adapter, and twelve Python regression tests.
 - The tests exercise the HTTP handler with in-memory connections, 31 drawings, per-symbol isolation, persistence across store instances, update and delete, indicator calculations, profile volume conservation, and an early-close after-hours fixture.
 
 ## Acceptance and follow-up

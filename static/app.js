@@ -18,6 +18,7 @@ async function request(path, method = 'GET', data) {
     throw new Error('The local server returned an unexpected response. Restart it and try again.');
   }
   const result = await response.json();
+  if (response.status === 401 && !path.startsWith('/api/account/')) window.location.reload();
   if (!response.ok) throw Object.assign(new Error(result.error), { status: response.status });
   return result;
 }
@@ -29,9 +30,9 @@ function start(library) {
   chart.setPeriod({ span: 1, type: 'day' });
   let active;
   let loadNumber = 0;
-  const chartData = (symbol, parameters) => {
+  const chartData = (symbol, parameters, years = 4) => {
     const query = new URLSearchParams(parameters);
-    query.set('years', '3');
+    query.set('years', years);
     query.set('quote', '0');
     return request(`/api/chart/${symbol}?${query}`);
   };
@@ -115,7 +116,7 @@ function start(library) {
       }
       if (sequence !== loadNumber) return;
       drawings.reset();
-      active = { symbol, bars: data.bars, analysis: data.indicators, data };
+      active = { symbol, bars: data.bars, analysis: data.indicators, data, years: 4 };
       if (chart.getSymbol()?.ticker === symbol) chart.resetData();
       else chart.setSymbol({ ticker: symbol, pricePrecision: 2, volumePrecision: 0 });
       element('symbol').textContent = symbol;
@@ -158,6 +159,44 @@ function start(library) {
     drawings.refresh(active, true).catch(error => status(error.message));
   };
 
+  async function extendHistory(range) {
+    const context = active;
+    const warmup = Math.max(200, ...indicatorParameters.get('sma').split(',').map(Number)) + 20;
+    if (!context || !context.bars.length || !Number.isFinite(range?.from) || range.from > warmup ||
+        (context.bars.length <= warmup && range.to >= context.bars.length - 2) || context.extending ||
+        context.years >= 12 || context.historyExhausted || Date.now() < (context.retryHistoryAt ?? 0)) return;
+    context.extending = true;
+    const sequence = loadNumber;
+    const years = Math.min(12, context.years + 2);
+    try {
+      const data = await chartData(context.symbol, indicatorParameters, years);
+      if (active !== context || sequence !== loadNumber) return;
+      if (!data.bars.length || data.bars[0].timestamp >= context.bars[0]?.timestamp) {
+        context.historyExhausted = true;
+        return;
+      }
+      const visible = chart.getVisibleRange();
+      const last = Math.min(context.bars.length - 1, Math.max(0, Math.ceil(visible.to) - 1));
+      const anchor = context.bars[last]?.timestamp;
+      context.years = years;
+      context.bars = data.bars;
+      context.analysis = data.indicators;
+      context.data = data;
+      chart.resetData();
+      if (anchor) requestAnimationFrame(() => {
+        if (active === context) chart.scrollToTimestamp(anchor, 0);
+      });
+      await drawings.refresh(context, true);
+    } catch (error) {
+      if (active === context) {
+        context.retryHistoryAt = Date.now() + 15000;
+        status(error.message);
+      }
+    } finally {
+      context.extending = false;
+    }
+  }
+
   const indicatorParameters = installIndicators({
     library, chart, container: element('indicators'),
     getAnalysis: () => active?.analysis,
@@ -165,21 +204,24 @@ function start(library) {
     applySettings: async parameters => {
       const context = active;
       if (!context) throw new Error('Open a chart first.');
-      const data = await chartData(context.symbol, parameters);
-      if (active !== context) throw new Error('Apply settings again on the current chart.');
+      const years = context.years;
+      const data = await chartData(context.symbol, parameters, years);
+      if (active !== context || context.years !== years) throw new Error('Apply settings again on the current chart.');
       context.analysis = data.indicators;
       context.bars = data.bars;
       drawings.cancel();
       chart.resetData();
     },
   });
+  chart.subscribeAction('onVisibleRangeChange', range => { void extendHistory(range); });
   openChart('NASDAQ:AAPL');
   setInterval(async () => {
     const context = active;
     if (!context || document.hidden) return;
     try {
-      const data = await chartData(context.symbol, indicatorParameters);
-      if (active !== context) return;
+      const years = context.years;
+      const data = await chartData(context.symbol, indicatorParameters, years);
+      if (active !== context || context.years !== years || context.extending) return;
       context.data = data;
       renderTechnical(data.technical);
       if (data.synthetic) updatePrices(data);
@@ -201,6 +243,39 @@ function start(library) {
 }
 
 window.addEventListener('DOMContentLoaded', () => {
-  if (window.klinecharts) start(window.klinecharts);
-  else status('KLineChart could not load. The browser needs access to cdn.jsdelivr.net.');
+  const form = element('account-form');
+  const feedback = element('account-status');
+  function showWorkspace(email) {
+    document.body.classList.remove('signed-out');
+    element('account-email').textContent = email;
+    if (window.klinecharts) start(window.klinecharts);
+    else status('KLineChart could not load. The browser needs access to cdn.jsdelivr.net.');
+  }
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    const action = event.submitter?.value ?? 'login';
+    const buttons = [...form.querySelectorAll('button')];
+    buttons.forEach(button => { button.disabled = true; });
+    feedback.textContent = '';
+    try {
+      const result = await request(`/api/account/${action}`, 'POST', {
+        email: form.elements.email.value, password: form.elements.password.value,
+      });
+      form.reset();
+      showWorkspace(result.email);
+    } catch (error) {
+      feedback.textContent = error.message;
+    } finally {
+      buttons.forEach(button => { button.disabled = false; });
+    }
+  });
+  element('logout').onclick = async () => {
+    try {
+      await request('/api/account/logout', 'POST');
+      window.location.reload();
+    } catch (error) { status(error.message); }
+  };
+  request('/api/account/session').then(session => {
+    if (session.email) showWorkspace(session.email);
+  }).catch(error => { feedback.textContent = error.message; });
 });

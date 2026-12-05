@@ -29,7 +29,7 @@ def demo(symbol, now):
     price = 80 + rng.random() * 150
     bars = []
     day = now.astimezone(NEW_YORK).replace(hour=0, minute=0, second=0, microsecond=0)
-    first = listing_floor(symbol, day - timedelta(weeks=156))
+    first = listing_floor(symbol, day - timedelta(weeks=52 * 12))
     for offset in reversed(range(max(0, (day - first).days + 1))):
         session = day - timedelta(days=offset)
         if session.weekday() >= 5:
@@ -182,7 +182,7 @@ class MarketData:
                     return final_before_update[:-1] + tail
         return self._daily_bars(self._regular_bars(ticker, first, end))
 
-    def chart(self, symbol, years=3, include_quote=True):
+    def chart(self, symbol, years=4, include_quote=True):
         now = datetime.now(timezone.utc)
         if self.demo_mode:
             return {"bars": [bar for bar in demo(symbol, now) if bar["timestamp"] >= (now - timedelta(weeks=52 * years)).timestamp() * 1000], "source": "Synthetic demo", "synthetic": True, "afterHours": None}
@@ -197,9 +197,9 @@ class MarketData:
         now_seconds = time.time()
         with closing(sqlite3.connect(self.cache)) as db, db:
             db.execute("CREATE TABLE IF NOT EXISTS regular_candles (symbol TEXT PRIMARY KEY, updated REAL, bars TEXT)")
-            keys = [f"{symbol}:{size}y" for size in (1, 2, 3)]
+            keys = [f"{symbol}:{size}y" for size in range(1, 13)]
             cached = db.execute(
-                "SELECT symbol, updated, bars FROM regular_candles WHERE symbol IN (?, ?, ?)",
+                f"SELECT symbol, updated, bars FROM regular_candles WHERE symbol IN ({','.join('?' for _ in keys)})",
                 keys,
             ).fetchall()
         today = [

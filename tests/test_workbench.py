@@ -4,8 +4,10 @@ import tempfile
 import unittest
 from datetime import datetime
 from pathlib import Path
+from threading import Lock
 from types import SimpleNamespace
 
+from market.accounts import Accounts, COOKIE
 from market.indicators import DEFAULTS, calculate, settings
 from market.profile import volume_profile
 from market.provider import MarketData, NEW_YORK, demo, listing_floor
@@ -34,22 +36,51 @@ class ApiTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.server = SimpleNamespace(
             server_port=8765,
-            store=DrawingStore(self.root / "drawings.json"),
+            accounts=Accounts(self.root / "accounts.sqlite"),
+            stores={1: DrawingStore(self.root / "drawings.json")},
+            store_lock=Lock(),
+            account_drawings=self.root / "drawings",
             provider=MarketData(self.root / "cache.sqlite", demo_mode=True),
         )
 
-    def request(self, path, method="GET", payload=None, host="localhost:8765"):
+        self.token = self.server.accounts.authenticate("one@example.com", "password one", register=True)[0]
+
+    def request(self, path, method="GET", payload=None, host="localhost:8765", cookie=None):
+        if cookie is None:
+            cookie = self.token
         body = json.dumps(payload).encode() if payload is not None else b""
         headers = [
             f"{method} {path} HTTP/1.0",
             f"Host: {host}",
             "Content-Type: application/json",
+            f"Cookie: {COOKIE}={cookie}",
             f"Content-Length: {len(body)}",
         ]
         connection = InMemoryConnection(("\r\n".join(headers) + "\r\n\r\n").encode() + body)
         Handler(connection, ("127.0.0.1", 0), self.server)
         head, _, data = connection.outbound.partition(b"\r\n\r\n")
+        self.response_headers = head.decode()
         return int(head.split()[1]), json.loads(data)
+
+    def test_account_sessions_and_drawing_isolation(self):
+        path = "/api/drawings/NASDAQ:AAPL"
+        email = "two@example.com"
+        password = "password two"
+        self.assertEqual(self.request(path, cookie="")[0], 401)
+        status, _ = self.request("/api/account/register", "POST", {"email": email, "password": password}, cookie="")
+        self.assertEqual(status, 200)
+        header = next(line for line in self.response_headers.splitlines() if line.startswith("Set-Cookie:"))
+        self.assertIn("HttpOnly", header)
+        second = header.split("=", 1)[1].split(";", 1)[0]
+        self.assertEqual(self.request("/api/account/session", cookie=second)[1]["email"], email)
+        drawing = {"name": "horizontalStraightLine", "points": [{"timestamp": 1700000000000, "value": 25}]}
+        self.assertEqual(self.request(path, "POST", drawing, cookie=second)[0], 201)
+        self.assertEqual(self.request(path)[1], [])
+        self.assertEqual(len(self.request(path, cookie=second)[1]), 1)
+        self.assertEqual(self.request("/api/account/logout", "POST", cookie=second)[0], 200)
+        self.assertEqual(self.request(path, cookie=second)[0], 401)
+        self.assertEqual(self.request("/api/account/login", "POST", {"email": email, "password": "incorrect"})[0], 401)
+        self.assertEqual(self.request("/api/account/login", "POST", {"email": email, "password": password})[0], 200)
 
     def test_chart_indicators_and_profile(self):
         status, chart = self.request("/api/chart/NASDAQ:AAPL?sma=3,10,20,50")
@@ -75,13 +106,16 @@ class ApiTests(unittest.TestCase):
     def test_history_depth_and_technical_snapshot(self):
         status, chart = self.request("/api/chart/NASDAQ:AAPL?quote=0")
         self.assertEqual(status, 200)
-        self.assertGreater(len(chart["bars"]), 700)
+        self.assertGreater(len(chart["bars"]), 1000)
+        status, older = self.request("/api/chart/NASDAQ:AAPL?years=6&quote=0")
+        self.assertEqual(status, 200)
+        self.assertLess(older["bars"][0]["timestamp"], chart["bars"][0]["timestamp"])
         self.assertIsNotNone(chart["indicators"]["rows"][199]["sma4"])
         status, shorter = self.request("/api/chart/NASDAQ:AAPL?years=1&quote=0")
         self.assertEqual(status, 200)
         self.assertLessEqual(len(shorter["bars"]), 261)
         self.assertEqual(chart["technical"], shorter["technical"])
-        self.assertEqual(self.request("/api/chart/NASDAQ:AAPL?years=4")[0], 400)
+        self.assertEqual(self.request("/api/chart/NASDAQ:AAPL?years=13")[0], 400)
         self.assertEqual(self.request("/api/quote/NASDAQ:AAPL"), (200, {"afterHours": None}))
 
     def test_demo_ticker_lookup_and_market_cap(self):
@@ -117,7 +151,7 @@ class ApiTests(unittest.TestCase):
         for _ in range(31):
             status, drawing = self.request(path, "POST", payload)
             self.assertEqual(status, 201)
-        self.server.store = DrawingStore(self.root / "drawings.json")
+        self.server.stores[1] = DrawingStore(self.root / "drawings.json")
         self.assertEqual(len(self.request(path)[1]), 31)
         self.assertEqual(self.request("/api/drawings/NYSE:IBM")[1], [])
         item = f"{path}/{drawing['id']}"

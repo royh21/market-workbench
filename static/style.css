@@ -79,3 +79,16 @@ li { display: flex; align-items: center; justify-content: space-between; gap: .5
 #fundamentals, #technical-summary { display: grid; grid-template-columns: 1fr auto; gap: .35rem .65rem; }
 #fundamentals dd, #technical-summary dd { margin: 0; text-align: right; }
 #fundamentals-source { color: #b5c5ce; font-size: .8rem; }
+.metric-good { color: #55d8aa; }
+.metric-caution { color: #facc66; }
+.metric-bad { color: #ff8291; }
+#account-panel { display: none; }
+.signed-out > header, .signed-out > main { display: none; }
+.signed-out #account-panel { display: grid; place-items: center; min-height: 85vh; }
+#account-form {
+  display: grid; gap: 1rem; width: min(100%, 24rem); padding: 1.5rem;
+  border: 1px solid #46616b; border-radius: .5rem; background: #192831;
+}
+#account-form label { display: grid; gap: .3rem; }
+#account-form input { width: 100%; text-transform: none; }
+#account-status { margin: 0; color: #ff8291; }

@@ -15,6 +15,18 @@ function compactMoney(value, currency) {
   }).format(value);
 }
 
+export function fundamentalTone(key, values) {
+  const value = values?.[key];
+  if (!Number.isFinite(value)) return '';
+  if (key === 'liabilitiesToEquity') return value < 100 ? 'good' : value <= 120 ? 'caution' : 'bad';
+  if (key === 'currentRatio') return value < 1 ? 'bad' : value < 1.5 ? 'caution' : 'good';
+  if (key === 'enterpriseValue' && values.marketCapCurrency && values.currency &&
+      values.marketCapCurrency !== values.currency) return '';
+  const benchmark = key === 'enterpriseValue' ? values.marketCap : key === 'debt' ? values.cash : null;
+  if (!Number.isFinite(benchmark)) return '';
+  return value < benchmark ? 'good' : value === benchmark ? 'caution' : 'bad';
+}
+
 function renderRows(target, rows, values, currency = 'USD') {
   const list = document.getElementById(target);
   list.replaceChildren();
@@ -27,6 +39,10 @@ function renderRows(target, rows, values, currency = 'USD') {
       : type === 'percent' ? `${decimal.format(value)}%`
       : type === 'match' ? (value ? 'Meets criteria' : 'Does not meet criteria')
       : type === 'price' ? `$${value}` : decimal.format(value);
+    if (target === 'fundamentals') {
+      const tone = fundamentalTone(key, values);
+      if (tone) entry.classList.add(`metric-${tone}`);
+    }
     list.append(name, entry);
   }
 }

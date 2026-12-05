@@ -8,7 +8,19 @@
   <script defer src="https://cdn.jsdelivr.net/npm/klinecharts@10.1.1/dist/umd/klinecharts.min.js"></script>
   <script type="module" src="/app.js"></script>
 </head>
-<body>
+<body class="signed-out">
+  <section id="account-panel">
+    <form id="account-form">
+      <h1>Market Workbench</h1>
+      <label>Email <input name="email" type="email" autocomplete="username" required></label>
+      <label>Password <input name="password" type="password" autocomplete="current-password" maxlength="256" required></label>
+      <div>
+        <button value="login">Sign in</button>
+        <button value="register">Create account</button>
+      </div>
+      <p id="account-status" role="status"></p>
+    </form>
+  </section>
   <header>
     <h1>Market Workbench</h1>
     <form id="ticker-form" novalidate>
@@ -16,6 +28,7 @@
       <label>Ticker <input id="ticker" value="AAPL" maxlength="10" required></label>
       <button>Open chart</button>
     </form>
+    <div id="account-controls"><span id="account-email"></span> <button id="logout" type="button">Sign out</button></div>
   </header>
   <main>
     <section aria-label="Daily candlestick chart">

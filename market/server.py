@@ -4,9 +4,11 @@ import os
 import re
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import Lock
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
 
+from .accounts import Accounts, COOKIE, SESSION_SECONDS, session_token
 from .fundamentals import company_stats
 from .indicators import calculate, settings, technical_summary
 from .provider import MarketData
@@ -20,12 +22,14 @@ class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(ROOT / "static"), **kwargs)
 
-    def respond(self, status, payload):
+    def respond(self, status, payload, cookie=None):
         content = json.dumps(payload, allow_nan=False).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(content)))
+        if cookie is not None:
+            self.send_header("Set-Cookie", cookie)
         self.end_headers()
         self.wfile.write(content)
 
@@ -48,13 +52,45 @@ class Handler(SimpleHTTPRequestHandler):
 
     def chart_data(self, symbol, query):
         params = settings(query)
-        years = int(query.get("years", ["3"])[-1])
-        if years not in {1, 2, 3}:
-            raise ValueError("History must be 1, 2, or 3 years.")
+        years = int(query.get("years", ["4"])[-1])
+        if not 1 <= years <= 12:
+            raise ValueError("History must be between 1 and 12 years.")
         data = self.server.provider.chart(symbol, years, query.get("quote", ["1"])[-1] != "0")
         data.update(symbol=symbol, indicators=calculate(data["bars"], params),
                     technical=technical_summary(data["bars"]))
         return data
+
+    def account_api(self, path, token):
+        accounts = self.server.accounts
+        if path == "/api/account/session" and self.command == "GET":
+            user = accounts.user(token)
+            self.respond(200, {"email": user[1] if user else None})
+            return
+        if self.command != "POST" or path not in {
+            "/api/account/login", "/api/account/register", "/api/account/logout",
+        }:
+            self.respond(405, {"error": "Unsupported account request."})
+            return
+        cookie_options = "Path=/; HttpOnly; SameSite=Strict"
+        if path.endswith("/logout"):
+            accounts.logout(token)
+            self.respond(200, {"email": None}, f"{COOKIE}=; Max-Age=0; {cookie_options}")
+            return
+        try:
+            length = int(self.headers.get("Content-Length", 0))
+            if self.headers.get_content_type() != "application/json" or not 0 < length <= 4096:
+                raise ValueError("Expected a JSON email and password.")
+            data = json.loads(self.rfile.read(length))
+            if not isinstance(data, dict):
+                raise ValueError("Expected a JSON email and password.")
+            token, email = accounts.authenticate(data.get("email"), data.get("password"), path.endswith("/register"))
+            self.respond(200, {"email": email}, f"{COOKIE}={token}; Max-Age={SESSION_SECONDS}; {cookie_options}")
+        except FileExistsError as error:
+            self.respond(409, {"error": str(error)})
+        except PermissionError as error:
+            self.respond(401, {"error": str(error)})
+        except ValueError as error:
+            self.respond(400, {"error": str(error)})
 
     def api(self):
         if self.headers.get("Host") not in {f"127.0.0.1:{self.server.server_port}", f"localhost:{self.server.server_port}"}:
@@ -65,6 +101,14 @@ class Handler(SimpleHTTPRequestHandler):
             self.respond(403, {"error": "Cross-origin requests are disabled."})
             return
         url = urlsplit(self.path)
+        token = session_token(self.headers.get("Cookie", ""))
+        if url.path.startswith("/api/account/"):
+            self.account_api(url.path, token)
+            return
+        user = self.server.accounts.user(token)
+        if not user:
+            self.respond(401, {"error": "Sign in to continue."})
+            return
         unqualified = re.fullmatch(r"/api/chart/([A-Z][A-Z0-9.-]{0,9})", url.path)
         if unqualified and self.command == "GET":
             try:
@@ -105,7 +149,15 @@ class Handler(SimpleHTTPRequestHandler):
             self.respond(404, {"error": "Unknown endpoint."})
             return
         resource, symbol, drawing_id = match.groups()
-        store = self.server.store
+        store = None
+        if resource == "drawings":
+            with self.server.store_lock:
+                account_id = user[0]
+                if account_id not in self.server.stores:
+                    self.server.stores[account_id] = DrawingStore(
+                        self.server.account_drawings / f"{account_id}.json"
+                    )
+                store = self.server.stores[account_id]
         try:
             if self.command == "GET" and not drawing_id:
                 query = parse_qs(url.query)
@@ -172,7 +224,11 @@ def main():
         drawings = data / "demo-drawings.json" if args.demo else Path(
             os.environ.get("MARKET_WORKBENCH_DRAWINGS", data / "drawings.json")
         ).expanduser()
-        server.store = DrawingStore(drawings)
+        account_mode = "demo" if args.demo else "market"
+        server.accounts = Accounts(data / f"{account_mode}-accounts.sqlite")
+        server.account_drawings = data / account_mode / "drawings"
+        server.stores = {1: DrawingStore(drawings)}
+        server.store_lock = Lock()
         server.provider = MarketData(data / "candles.sqlite", demo_mode=args.demo)
         mode = "synthetic demo data" if args.demo else "Alpaca SIP market data"
         print(f"http://127.0.0.1:{server.server_port} ({mode})", flush=True)
