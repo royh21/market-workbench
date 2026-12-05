@@ -265,6 +265,7 @@ window.addEventListener('DOMContentLoaded', () => {
     try {
       const result = await request(`/api/account/${action}`, 'POST', {
         email: form.elements.email.value, password: form.elements.password.value,
+        invite: form.elements.invite.value,
       });
       form.reset();
       showWorkspace(result.email);
@@ -281,6 +282,7 @@ window.addEventListener('DOMContentLoaded', () => {
     } catch (error) { status(error.message); }
   };
   request('/api/account/session').then(session => {
+    element('account-invite').hidden = !session.inviteRequired;
     if (session.email) showWorkspace(session.email);
   }).catch(error => { feedback.textContent = error.message; });
 });

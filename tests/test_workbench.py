@@ -64,6 +64,15 @@ class ApiTests(unittest.TestCase):
         self.response_headers = head.decode()
         return int(head.split()[1]), json.loads(data)
 
+    def test_shared_instance_requires_invitation(self):
+        self.server.signup_code = "private-code"
+        path = "/api/account/register"
+        credentials = {"email": "guest@example.com", "password": "guest password"}
+        self.assertTrue(self.request("/api/account/session", cookie="")[1]["inviteRequired"])
+        self.assertEqual(self.request(path, "POST", credentials, cookie="")[0], 403)
+        credentials["invite"] = "private-code"
+        self.assertEqual(self.request(path, "POST", credentials, cookie="")[0], 200)
+
     def test_tunnel_host_origin_and_session_cookie(self):
         path = "/api/account/login"
         credentials = {"email": "one@example.com", "password": "password one"}

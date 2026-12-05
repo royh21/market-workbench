@@ -26,6 +26,16 @@ Charts start with four years and fetch older candles in two-year increments near
 
 Install the optional Yahoo Finance dependency with `python3 -m pip install -r requirements.txt` in the app's Python environment. It supplies the fundamentals, including the latest annual liabilities and equity. `FINNHUB_API_KEY` can be added to `.env` for an optional fallback when Yahoo Finance has no market-cap value. Alpaca supplies candles and the technical snapshot independently.
 
+## Share a temporary real-data link
+
+Install [cloudflared](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/downloads/) on the same computer as Workbench. From the repository root, run:
+
+```sh
+python3 -m market.share
+```
+
+The launcher starts a separate market-data instance and verifies the temporary Cloudflare URL before displaying the link and registration code. The share uses the configured market feed and its own accounts and drawings in `data/shared`. Send the link and code to your friend. They create a Workbench account in their browser. Ctrl+C closes the tunnel and shared instance.
+
 ## Share through Cloudflare Tunnel
 
 Use demo mode for the first shared session. The tunnel supports market mode when your market-data agreement permits sharing. See the [Alpaca customer agreement](https://files.alpaca.markets/disclosures/library/AcctAppMarginAndCustAgmt.pdf).

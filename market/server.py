@@ -1,4 +1,5 @@
 import argparse
+import hmac
 import json
 import os
 import re
@@ -84,7 +85,7 @@ class Handler(SimpleHTTPRequestHandler):
         accounts = self.server.accounts
         if path == "/api/account/session" and self.command == "GET":
             user = accounts.user(token)
-            self.respond(200, {"email": user[1] if user else None})
+            self.respond(200, {"email": user[1] if user else None, "inviteRequired": bool(getattr(self.server, "signup_code", None))})
             return
         if self.command != "POST" or path not in {
             "/api/account/login", "/api/account/register", "/api/account/logout",
@@ -105,7 +106,14 @@ class Handler(SimpleHTTPRequestHandler):
             data = json.loads(self.rfile.read(length))
             if not isinstance(data, dict):
                 raise ValueError("Expected a JSON email and password.")
-            token, email = accounts.authenticate(data.get("email"), data.get("password"), path.endswith("/register"))
+            register = path.endswith("/register")
+            signup_code = getattr(self.server, "signup_code", None)
+            if register and signup_code:
+                invite = data.get("invite")
+                if not isinstance(invite, str) or not hmac.compare_digest(invite.encode(), signup_code.encode()):
+                    self.respond(403, {"error": "Enter the invitation code to create an account."})
+                    return
+            token, email = accounts.authenticate(data.get("email"), data.get("password"), register)
             self.respond(200, {"email": email}, f"{COOKIE}={token}; Max-Age={SESSION_SECONDS}; {cookie_options}")
         except FileExistsError as error:
             self.respond(409, {"error": str(error)})
@@ -250,6 +258,7 @@ def main():
     data = Path(os.environ.get("MARKET_WORKBENCH_DATA", ROOT / "data")).expanduser()
     with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
         server.tunnel_host = tunnel_host
+        server.signup_code = os.environ.get("MARKET_WORKBENCH_SIGNUP_CODE")
         drawings = data / "demo-drawings.json" if args.demo else Path(
             os.environ.get("MARKET_WORKBENCH_DRAWINGS", data / "drawings.json")
         ).expanduser()

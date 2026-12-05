@@ -99,3 +99,5 @@ li { display: flex; align-items: center; justify-content: space-between; gap: .5
 }
 #history-loading[hidden] { display: none; }
 #history-loading progress { width: 100%; height: .55rem; accent-color: #83e2d8; }
+
+#account-invite[hidden] { display: none; }
