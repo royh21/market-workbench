@@ -26,6 +26,17 @@ Charts start with four years and fetch older candles in two-year increments near
 
 Install the optional Yahoo Finance dependency with `python3 -m pip install -r requirements.txt` in the app's Python environment. It supplies the fundamentals, including the latest annual liabilities and equity. `FINNHUB_API_KEY` can be added to `.env` for an optional fallback when Yahoo Finance has no market-cap value. Alpaca supplies candles and the technical snapshot independently.
 
+## Share through Cloudflare Tunnel
+
+Use demo mode for the first shared session. The tunnel supports market mode when your market-data agreement permits sharing. See the [Alpaca customer agreement](https://files.alpaca.markets/disclosures/library/AcctAppMarginAndCustAgmt.pdf).
+
+1. Choose a hostname on a domain managed in Cloudflare, such as `markets.example.com`. Set up a [self-hosted Cloudflare Access application](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/) covering that whole hostname. Add an Allow policy for your email and your friend's email.
+2. Run `python3 -m market.server --demo --tunnel-host markets.example.com` on the host computer. The app still binds to `127.0.0.1`.
+3. Create a named tunnel in the Cloudflare dashboard and install the connector on the same computer using [Cloudflare's setup guide](https://developers.cloudflare.com/tunnel/get-started/). Configure a published application route for your hostname with HTTP service `http://127.0.0.1:8765`. Preserve the incoming Host header and turn on **Protect with Access** in the origin settings, using your team's name and the Access application's audience tag. This makes the connector validate Access tokens.
+4. Open the HTTPS hostname in a private browser window. Verify Access blocks unapproved users, then sign in with an approved email and create a Workbench account if needed. Each Workbench account has its own drawing file. Send the HTTPS link to your friend after both checks pass.
+
+The named tunnel's credentials belong on the host. The app expects the exact configured hostname and uses HTTPS-only session cookies there. A normal local launch still accepts the loopback URLs.
+
 ## Local API for Codex
 
 Use a qualified symbol such as `NASDAQ:AAPL` or `NYSE:IBM`. Each drawing point has a numeric price and an epoch timestamp in milliseconds. Use timestamps from returned candles to anchor drawings precisely.
@@ -38,11 +49,11 @@ Use a qualified symbol such as `NASDAQ:AAPL` or `NYSE:IBM`. Each drawing point h
 | GET | `/api/chart/NASDAQ:AAPL` | Read daily OHLCV, indicator values, and extended-hours data |
 | GET | `/api/profile/NASDAQ:AAPL?anchor=<epoch-ms>` | Read estimated anchored volume bins |
 | GET | `/api/drawings/NASDAQ:AAPL` | List saved annotations |
-| POST | `/api/drawings/NASDAQ:AAPL` | Create an annotation with a tool name and points |
+| POST | `/api/drawings/NASDAQ:AAPL` | Create an annotation with a tool name, points, and optional label |
 | PUT | `/api/drawings/NASDAQ:AAPL/<id>` | Update an annotation |
 | DELETE | `/api/drawings/NASDAQ:AAPL/<id>` | Delete an annotation |
 
-POST and PUT take JSON such as `{"name":"horizontalStraightLine","points":[{"timestamp":1764546000000,"value":220}]}`. The sidebar checks for API changes every five seconds and also has a Refresh button. The chart endpoint accepts settings such as `?sma=20,50,150,200&stochastic=14,3,3`. The response contains indicator parameters and timestamp-keyed rows.
+POST and PUT take JSON such as `{"name":"horizontalStraightLine","label":"Support","points":[{"timestamp":1764546000000,"value":220}]}`. The sidebar checks for API changes every five seconds and also has a Refresh button. The chart endpoint accepts settings such as `?sma=20,50,150,200&stochastic=14,3,3`. The response contains indicator parameters and timestamp-keyed rows.
 
 To keep drawings in a separate syncable folder, set `MARKET_WORKBENCH_DRAWINGS` to the full path of the desired JSON file. The demo always uses its own file.
 

@@ -38,6 +38,10 @@
         <details id="indicator-menu"><summary>Indicators</summary><div id="indicators"></div></details>
       </div>
       <div class="chart-workspace">
+        <div id="history-loading" hidden>
+          <span role="status">Loading older candles…</span>
+          <progress aria-label="Loading older candles"></progress>
+        </div>
         <nav id="drawing-toolbar" aria-label="Drawing tools">
           <button type="button" data-tool="" title="Crosshair / select" aria-label="Crosshair / select" aria-pressed="true">✚</button>
           <button type="button" data-tool="horizontalStraightLine" title="Horizontal line" aria-label="Horizontal line">━</button>

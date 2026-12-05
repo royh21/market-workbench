@@ -15,6 +15,7 @@ from .provider import MarketData
 from .storage import DrawingStore
 
 ROOT = Path(__file__).resolve().parents[1]
+TUNNEL_HOST = re.compile(r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?")
 ROUTE = re.compile(r"/api/(chart|drawings|profile|fundamentals|quote)/((?:NYSE|NASDAQ):[A-Z][A-Z0-9.-]{0,9})(?:/([a-f0-9-]{36}))?")
 
 
@@ -38,6 +39,25 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_header("Cache-Control", "no-cache")
         super().end_headers()
 
+    def request_origin(self):
+        hosts = self.headers.get_all("Host", [])
+        if len(hosts) != 1:
+            return None
+        host = hosts[0].lower()
+        port = self.server.server_port
+        if host in {f"127.0.0.1:{port}", f"localhost:{port}"}:
+            return f"http://{host}"
+        tunnel_host = getattr(self.server, "tunnel_host", None)
+        if tunnel_host and host == tunnel_host:
+            return f"https://{tunnel_host}"
+        return None
+
+    def send_head(self):
+        if self.request_origin() is None:
+            self.respond(403, {"error": "Unknown application host."})
+            return None
+        return super().send_head()
+
     def do_GET(self):
         if self.path.startswith("/api/"):
             self.api()
@@ -60,7 +80,7 @@ class Handler(SimpleHTTPRequestHandler):
                     technical=technical_summary(data["bars"]))
         return data
 
-    def account_api(self, path, token):
+    def account_api(self, path, token, secure=False):
         accounts = self.server.accounts
         if path == "/api/account/session" and self.command == "GET":
             user = accounts.user(token)
@@ -72,6 +92,8 @@ class Handler(SimpleHTTPRequestHandler):
             self.respond(405, {"error": "Unsupported account request."})
             return
         cookie_options = "Path=/; HttpOnly; SameSite=Strict"
+        if secure:
+            cookie_options += "; Secure"
         if path.endswith("/logout"):
             accounts.logout(token)
             self.respond(200, {"email": None}, f"{COOKIE}=; Max-Age=0; {cookie_options}")
@@ -93,17 +115,18 @@ class Handler(SimpleHTTPRequestHandler):
             self.respond(400, {"error": str(error)})
 
     def api(self):
-        if self.headers.get("Host") not in {f"127.0.0.1:{self.server.server_port}", f"localhost:{self.server.server_port}"}:
-            self.respond(403, {"error": "Use the loopback address."})
+        expected_origin = self.request_origin()
+        if expected_origin is None:
+            self.respond(403, {"error": "Unknown application host."})
             return
-        origin = self.headers.get("Origin")
-        if origin and origin != f"http://{self.headers['Host']}":
+        origins = self.headers.get_all("Origin", [])
+        if origins and origins != [expected_origin]:
             self.respond(403, {"error": "Cross-origin requests are disabled."})
             return
         url = urlsplit(self.path)
         token = session_token(self.headers.get("Cookie", ""))
         if url.path.startswith("/api/account/"):
-            self.account_api(url.path, token)
+            self.account_api(url.path, token, secure=expected_origin.startswith("https://"))
             return
         user = self.server.accounts.user(token)
         if not user:
@@ -216,11 +239,17 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--demo", action="store_true")
     parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--tunnel-host", default=os.environ.get("MARKET_WORKBENCH_TUNNEL_HOST"),
+                        help="HTTPS hostname published through an Access-protected Cloudflare Tunnel")
     args = parser.parse_args()
+    tunnel_host = args.tunnel_host.lower() if args.tunnel_host else None
+    if tunnel_host and not TUNNEL_HOST.fullmatch(tunnel_host):
+        parser.error("--tunnel-host needs a DNS hostname without a scheme, path, or port")
     if not args.demo:
         load_local_credentials(ROOT / ".env")
     data = Path(os.environ.get("MARKET_WORKBENCH_DATA", ROOT / "data")).expanduser()
     with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
+        server.tunnel_host = tunnel_host
         drawings = data / "demo-drawings.json" if args.demo else Path(
             os.environ.get("MARKET_WORKBENCH_DRAWINGS", data / "drawings.json")
         ).expanduser()

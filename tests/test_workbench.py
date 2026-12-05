@@ -45,7 +45,7 @@ class ApiTests(unittest.TestCase):
 
         self.token = self.server.accounts.authenticate("one@example.com", "password one", register=True)[0]
 
-    def request(self, path, method="GET", payload=None, host="localhost:8765", cookie=None):
+    def request(self, path, method="GET", payload=None, host="localhost:8765", cookie=None, origin=None):
         if cookie is None:
             cookie = self.token
         body = json.dumps(payload).encode() if payload is not None else b""
@@ -56,11 +56,27 @@ class ApiTests(unittest.TestCase):
             f"Cookie: {COOKIE}={cookie}",
             f"Content-Length: {len(body)}",
         ]
+        if origin is not None:
+            headers.append(f"Origin: {origin}")
         connection = InMemoryConnection(("\r\n".join(headers) + "\r\n\r\n").encode() + body)
         Handler(connection, ("127.0.0.1", 0), self.server)
         head, _, data = connection.outbound.partition(b"\r\n\r\n")
         self.response_headers = head.decode()
         return int(head.split()[1]), json.loads(data)
+
+    def test_tunnel_host_origin_and_session_cookie(self):
+        path = "/api/account/login"
+        credentials = {"email": "one@example.com", "password": "password one"}
+        host = "markets.example.com"
+        origin = f"https://{host}"
+        self.assertEqual(self.request(path, "POST", credentials, host=host, origin=origin)[0], 403)
+        self.server.tunnel_host = host
+        for bad_origin in ("https://other.example.com", f"http://{host}"):
+            self.assertEqual(self.request(path, "POST", credentials, host=host, origin=bad_origin)[0], 403)
+        self.assertEqual(self.request(path, "POST", credentials, host=host, origin=origin)[0], 200)
+        self.assertIn("; Secure", self.response_headers)
+        self.assertEqual(self.request(path, "POST", credentials, origin="http://localhost:8765")[0], 200)
+        self.assertNotIn("; Secure", self.response_headers)
 
     def test_account_sessions_and_drawing_isolation(self):
         path = "/api/drawings/NASDAQ:AAPL"
@@ -134,10 +150,12 @@ class ApiTests(unittest.TestCase):
             "points": [{"timestamp": 1700000000000, "value": 125},
                        {"timestamp": 1700100000000, "value": 140}],
             "style": {"color": "#abcdef", "size": 3},
+            "label": "Swing retracement",
         }
         status, drawing = self.request(path, "POST", original)
         self.assertEqual(status, 201)
         self.assertEqual(drawing["style"], original["style"])
+        self.assertEqual(drawing["label"], original["label"])
         self.assertEqual(self.request(path, "POST", drawing)[0], 409)
         target = f"{path}/{drawing['id']}"
         self.assertEqual(self.request(target, "DELETE")[0], 200)

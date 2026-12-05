@@ -55,6 +55,12 @@ class DrawingStore:
         if not isinstance(identifier, str) or not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", identifier):
             raise ValueError("Invalid drawing ID")
         entry = {"id": identifier, "name": name, "points": anchors}
+        label = drawing.get("label")
+        if label is not None:
+            if not isinstance(label, str) or len(label.strip()) > 100:
+                raise ValueError("Drawing label must be at most 100 characters")
+            if label.strip():
+                entry["label"] = label.strip()
         style = drawing.get("style")
         if style is not None:
             if not isinstance(style, dict):

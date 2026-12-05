@@ -136,7 +136,7 @@ export function installDrawingController({ chart, getContext, request, status })
     const item = document.createElement('li');
     item.dataset.id = id;
     const label = document.createElement('button');
-    label.textContent = names.get(drawing.name) ?? drawing.name;
+    label.textContent = drawing.label ?? names.get(drawing.name) ?? drawing.name;
     label.onclick = choose;
     label.oncontextmenu = event => { event.preventDefault(); openEditor(); };
     const removeButton = document.createElement('button');
@@ -224,15 +224,15 @@ export function installDrawingController({ chart, getContext, request, status })
       remove(context, drawing);
     } else if (command && key === 'c' && drawing) {
       event.preventDefault();
-      const { name, points, style } = drawing;
-      clipboard = { name, points, style, reference: context.bars.at(-1)?.close };
+      const { name, points, style, label } = drawing;
+      clipboard = { name, points, style, label, reference: context.bars.at(-1)?.close };
     } else if (command && key === 'v' && clipboard && context) {
       event.preventDefault();
-      const { name, points, style, reference } = clipboard;
+      const { name, points, style, label, reference } = clipboard;
       const last = context.bars.at(-1)?.close;
       const scale = last && reference ? last / reference : 1;
       create(context, {
-        name, style,
+        name, style, label,
         points: points.map(point => ({ ...point, value: point.value * scale + (last ?? 0) * .005 })),
       });
     }

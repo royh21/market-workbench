@@ -1,3 +1,4 @@
+import { enableTimeAxisWheel } from './chart-navigation.js';
 import { renderFundamentals, renderTechnical } from './stock-stats.js';
 import { registerDrawings } from './drawings.js';
 import { installDrawingController } from './drawing-controller.js';
@@ -26,6 +27,7 @@ async function request(path, method = 'GET', data) {
 function start(library) {
   const chart = library.init('chart', { styles: 'dark' });
   registerDrawings(library, chart);
+  enableTimeAxisWheel(chart, element('chart'));
   chart.setTimezone('America/New_York');
   chart.setPeriod({ span: 1, type: 'day' });
   let active;
@@ -88,7 +90,8 @@ function start(library) {
   async function openChart(symbol, exchangeHint) {
     const sequence = ++loadNumber;
     status('');
-    loading(`Loading ${symbol} · full history`);
+    element('history-loading').hidden = true;
+    loading(`Loading ${symbol} · four years of history`);
     try {
       let data;
       if (exchangeHint) {
@@ -166,6 +169,7 @@ function start(library) {
         (context.bars.length <= warmup && range.to >= context.bars.length - 2) || context.extending ||
         context.years >= 12 || context.historyExhausted || Date.now() < (context.retryHistoryAt ?? 0)) return;
     context.extending = true;
+    element('history-loading').hidden = false;
     const sequence = loadNumber;
     const years = Math.min(12, context.years + 2);
     try {
@@ -188,12 +192,13 @@ function start(library) {
       });
       await drawings.refresh(context, true);
     } catch (error) {
-      if (active === context) {
+      if (active === context && sequence === loadNumber) {
         context.retryHistoryAt = Date.now() + 15000;
         status(error.message);
       }
     } finally {
       context.extending = false;
+      if (active === context && sequence === loadNumber) element('history-loading').hidden = true;
     }
   }
 
