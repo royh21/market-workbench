@@ -7,13 +7,13 @@ from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
 
-from .fundamentals import market_cap
-from .indicators import calculate, settings
+from .fundamentals import company_stats
+from .indicators import calculate, settings, technical_summary
 from .provider import MarketData
 from .storage import DrawingStore
 
 ROOT = Path(__file__).resolve().parents[1]
-ROUTE = re.compile(r"/api/(chart|drawings|profile|fundamentals)/((?:NYSE|NASDAQ):[A-Z][A-Z0-9.-]{0,9})(?:/([a-f0-9-]{36}))?")
+ROUTE = re.compile(r"/api/(chart|drawings|profile|fundamentals|quote)/((?:NYSE|NASDAQ):[A-Z][A-Z0-9.-]{0,9})(?:/([a-f0-9-]{36}))?")
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -46,6 +46,16 @@ class Handler(SimpleHTTPRequestHandler):
     do_PUT = do_POST
     do_DELETE = do_POST
 
+    def chart_data(self, symbol, query):
+        params = settings(query)
+        years = int(query.get("years", ["1"])[-1])
+        if years not in {1, 2, 3}:
+            raise ValueError("History must be 1, 2, or 3 years.")
+        data = self.server.provider.chart(symbol, years, query.get("quote", ["1"])[-1] != "0")
+        data.update(symbol=symbol, indicators=calculate(data["bars"], params),
+                    technical=technical_summary(data["bars"]))
+        return data
+
     def api(self):
         if self.headers.get("Host") not in {f"127.0.0.1:{self.server.server_port}", f"localhost:{self.server.server_port}"}:
             self.respond(403, {"error": "Use the loopback address."})
@@ -62,11 +72,8 @@ class Handler(SimpleHTTPRequestHandler):
                 fallback = query.get("exchange", ["NASDAQ"])[-1]
                 if fallback not in {"NYSE", "NASDAQ"}:
                     raise ValueError("Unknown exchange.")
-                params = settings(query)
                 symbol = self.server.provider.resolve_symbol(unqualified[1], fallback)
-                data = self.server.provider.chart(symbol)
-                data.update(symbol=symbol, indicators=calculate(data["bars"], params))
-                self.respond(200, data)
+                self.respond(200, self.chart_data(symbol, query))
             except HTTPError as error:
                 self.respond(404 if error.code == 404 else 503, {"error": f"Could not load {unqualified[1]}."})
             except (ValueError, OverflowError) as error:
@@ -103,11 +110,11 @@ class Handler(SimpleHTTPRequestHandler):
             if self.command == "GET" and not drawing_id:
                 query = parse_qs(url.query)
                 if resource == "chart":
-                    params = settings(query)
-                    data = self.server.provider.chart(symbol)
-                    data["indicators"] = calculate(data["bars"], params)
+                    data = self.chart_data(symbol, query)
                 elif resource == "fundamentals":
-                    data = market_cap(symbol, demo=self.server.provider.demo_mode)
+                    data = company_stats(symbol, demo=self.server.provider.demo_mode)
+                elif resource == "quote":
+                    data = self.server.provider.quote(symbol)
                 elif resource == "profile":
                     anchor = int(query.get("anchor", ["0"])[-1])
                     if not 0 < anchor < 4102444800000:
@@ -146,7 +153,7 @@ class Handler(SimpleHTTPRequestHandler):
 def load_local_credentials(path):
     if not path.is_file():
         return
-    keys = {"APCA_API_KEY_ID", "APCA_API_SECRET_KEY"}
+    keys = {"APCA_API_KEY_ID", "APCA_API_SECRET_KEY", "FINNHUB_API_KEY"}
     for line in path.read_text(encoding="utf-8").splitlines():
         name, separator, value = line.partition("=")
         if separator and name.strip() in keys and value.strip():

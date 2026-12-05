@@ -61,3 +61,21 @@ li { display: flex; align-items: center; justify-content: space-between; gap: .5
 .dialog-buttons { display: flex; justify-content: end; gap: .5rem; }
 
 #demo-notice { margin: 0 0 .75rem; padding: .5rem .75rem; border-left: 3px solid #facc66; background: #30291b; color: #ffe0a0; }
+#chart-loading {
+  position: absolute; inset: 0 0 0 3rem; z-index: 3; display: grid; place-items: center;
+  background: #121a207d; pointer-events: none;
+}
+#chart-loading[hidden] { display: none; }
+#chart-loading > div {
+  display: flex; align-items: center; gap: .75rem; padding: .9rem 1.2rem;
+  background: #20333c; border: 1px solid #648794; border-radius: .5rem;
+}
+.loading-spinner {
+  width: 1rem; height: 1rem; border: 2px solid #53747e; border-top-color: #83e2d8;
+  border-radius: 50%; animation: loading-spin .8s linear infinite;
+}
+@keyframes loading-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .loading-spinner { animation: none; } }
+#fundamentals, #technical-summary { display: grid; grid-template-columns: 1fr auto; gap: .35rem .65rem; }
+#fundamentals dd, #technical-summary dd { margin: 0; text-align: right; }
+#fundamentals-source { color: #b5c5ce; font-size: .8rem; }

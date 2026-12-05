@@ -18,7 +18,9 @@ Drawings live in `data/drawings.json`, or `data/demo-drawings.json` in demo mode
 
 Type a ticker and press Enter to open it. Esc cancels ticker entry. Fibonacci levels extend from the leftmost anchor to the right edge and follow the viewport as you pan or zoom. Use the floating drawing toolbar to choose a drawing tool. The crosshair is the default and returns after you place a drawing. Click a drawing and press Delete to remove it, or right-click it to edit its color and thickness. Ctrl+Z undoes a drawing change. Ctrl+C and Ctrl+V copy and paste the selected drawing inside the app. Pasted drawings are shifted slightly so the two copies are visible. Fast ticker entry looks up the exchange automatically in market-data mode. Indicators opens a floating panel where each Style section controls line color and thickness or volume colors. Preferences are saved in the current browser.
 
-Set `FINNHUB_API_KEY` on the server to enable live-mode market-cap data. Demo mode includes a clearly labeled synthetic value. Candle data works independently of the market-cap provider.
+Charts load 52 weeks first. **Load another year** expands the history to two or three years. After-hours quotes and fundamentals load independently of the chart.
+
+Install the optional Yahoo Finance dependency with `python3 -m pip install -r requirements.txt` in the app's Python environment. It supplies the fundamentals, including the latest annual liabilities and equity. `FINNHUB_API_KEY` can be added to `.env` for an optional fallback when Yahoo Finance has no market-cap value. Alpaca supplies candles and the technical snapshot independently.
 
 ## Local API for Codex
 

@@ -72,6 +72,17 @@ class ApiTests(unittest.TestCase):
             self.assertEqual(data["symbol"], expected)
             self.assertGreater(len(data["bars"]), 200)
 
+    def test_history_depth_and_technical_snapshot(self):
+        status, initial = self.request("/api/chart/NASDAQ:AAPL?quote=0")
+        self.assertEqual(status, 200)
+        self.assertLessEqual(len(initial["bars"]), 261)
+        status, expanded = self.request("/api/chart/NASDAQ:AAPL?years=2&quote=0")
+        self.assertEqual(status, 200)
+        self.assertGreater(len(expanded["bars"]), len(initial["bars"]))
+        self.assertEqual(initial["technical"], expanded["technical"])
+        self.assertEqual(self.request("/api/chart/NASDAQ:AAPL?years=4")[0], 400)
+        self.assertEqual(self.request("/api/quote/NASDAQ:AAPL"), (200, {"afterHours": None}))
+
     def test_demo_ticker_lookup_and_market_cap(self):
         self.assertEqual(self.request("/api/symbol/IBM?exchange=NASDAQ"), (200, {"symbol": "NYSE:IBM"}))
         self.assertEqual(self.request("/api/symbol/AAPL?exchange=NYSE"), (200, {"symbol": "NASDAQ:AAPL"}))

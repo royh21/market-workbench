@@ -21,6 +21,7 @@
     <section aria-label="Daily candlestick chart">
       <p id="demo-notice" hidden role="status">Demo data · Prices, volume, and market cap are simulated.</p>
       <div id="tools">
+        <button id="more-history" type="button" disabled>Load another year</button>
         <button id="undo">Undo</button>
         <details id="indicator-menu"><summary>Indicators</summary><div id="indicators"></div></details>
       </div>
@@ -36,6 +37,9 @@
           <button type="button" data-tool="volumeProfile" title="Anchored volume profile" aria-label="Anchored volume profile">VP</button>
         </nav>
         <div id="chart"></div>
+        <div id="chart-loading" hidden role="status" aria-live="polite">
+          <div><span class="loading-spinner" aria-hidden="true"></span><strong id="loading-message"></strong></div>
+        </div>
       </div>
       <dialog id="drawing-style">
         <form id="drawing-style-form">
@@ -58,6 +62,11 @@
         <dt>Market cap</dt><dd id="market-cap">—</dd>
         <dt>Data source</dt><dd id="source">—</dd>
       </dl>
+      <h2>Fundamentals</h2>
+      <p id="fundamentals-source"></p>
+      <dl id="fundamentals"></dl>
+      <h2>Technical snapshot</h2>
+      <dl id="technical-summary"></dl>
       <div class="aside-heading"><h2>Drawings</h2><button id="refresh">Refresh</button></div>
       <ul id="drawings"></ul>
     </aside>

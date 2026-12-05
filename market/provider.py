@@ -136,6 +136,10 @@ class MarketData:
             return
         local_cutoff = cutoff.astimezone(NEW_YORK)
         sessions = self._calendar(first.date().isoformat(), local_cutoff.date().isoformat())
+        if not sessions:
+            return
+        if first.date() == local_cutoff.date() and local_cutoff.time() < next(iter(sessions.values()))[0]:
+            return
         for bar in self._bars(
             ticker, timeframe=timeframe, adjustment="split",
             start=first.isoformat(), end=cutoff.isoformat(),
@@ -161,49 +165,68 @@ class MarketData:
                 daily["volume"] += bar["volume"]
         return list(days.values())
 
-    def chart(self, symbol):
+    def chart(self, symbol, years=1, include_quote=True):
         now = datetime.now(timezone.utc)
         if self.demo_mode:
-            return {"bars": demo(symbol, now), "source": "Synthetic demo", "synthetic": True, "afterHours": None}
+            return {"bars": [bar for bar in demo(symbol, now) if bar["timestamp"] >= (now - timedelta(weeks=52 * years)).timestamp() * 1000], "source": "Synthetic demo", "synthetic": True, "afterHours": None}
 
         ticker = self._ticker(symbol)
         self.cache.parent.mkdir(parents=True, exist_ok=True)
-        with closing(sqlite3.connect(self.cache)) as db, db:
-            db.execute("CREATE TABLE IF NOT EXISTS regular_candles (symbol TEXT PRIMARY KEY, updated REAL, bars TEXT)")
-            cached = db.execute("SELECT updated, bars FROM regular_candles WHERE symbol = ?", (symbol,)).fetchone()
         cutoff = now - timedelta(minutes=16)
         cutoff_day = cutoff.astimezone(NEW_YORK).replace(hour=0, minute=0, second=0, microsecond=0)
+        midnight = int(cutoff_day.timestamp() * 1000)
+        first = listing_floor(symbol, cutoff_day - timedelta(weeks=52 * years))
+        first_ms = int(first.timestamp() * 1000)
         now_seconds = time.time()
-        if cached and now_seconds - cached[0] < 60:
-            bars = json.loads(cached[1])
+        with closing(sqlite3.connect(self.cache)) as db, db:
+            db.execute("CREATE TABLE IF NOT EXISTS regular_candles (symbol TEXT PRIMARY KEY, updated REAL, bars TEXT)")
+            keys = [f"{symbol}:{size}y" for size in (1, 2, 3)]
+            cached = db.execute(
+                "SELECT symbol, updated, bars FROM regular_candles WHERE symbol IN (?, ?, ?)",
+                keys,
+            ).fetchall()
+        today = [
+            (keys.index(key) + 1, updated, raw)
+            for key, updated, raw in cached
+            if datetime.fromtimestamp(updated - 16 * 60, NEW_YORK).date() == cutoff_day.date()
+        ]
+        known_years, updated, raw = max(today, default=(0, 0, "[]"))
+        known = json.loads(raw)
+        fresh = now_seconds - updated < 60
+        if known_years >= years and fresh:
+            bars = known
         else:
-            cached_day = datetime.fromtimestamp(cached[0] - 16 * 60, NEW_YORK).date() if cached else None
-            same_day = cached_day == cutoff_day.date()
-            first = cutoff_day if same_day else cutoff_day - timedelta(days=1100)
-            past = [] if same_day else self._daily_bars(
-                self._regular_bars(ticker, listing_floor(symbol, first), cutoff_day - timedelta(microseconds=1))
+            known_start = listing_floor(symbol, cutoff_day - timedelta(weeks=52 * known_years))
+            past = [] if known_years >= years else self._daily_bars(
+                self._regular_bars(ticker, first, known_start - timedelta(microseconds=1))
             )
-            current = self._daily_bars(self._regular_bars(ticker, cutoff_day, cutoff, timeframe="1Min"))
-            midnight = int(cutoff_day.timestamp() * 1000)
-            history = [bar for bar in json.loads(cached[1]) if bar["timestamp"] < midnight] if same_day else []
-            bars = history + past + current
+            completed = [bar for bar in known if bar["timestamp"] < midnight]
+            current = [bar for bar in known if bar["timestamp"] >= midnight] if fresh else self._daily_bars(
+                self._regular_bars(ticker, cutoff_day, cutoff, timeframe="1Min")
+            )
+            bars = past + completed + current
             with closing(sqlite3.connect(self.cache)) as db, db:
                 db.execute(
                     """INSERT INTO regular_candles VALUES (?, ?, ?)
                     ON CONFLICT(symbol) DO UPDATE SET updated=excluded.updated, bars=excluded.bars
                     WHERE excluded.updated >= regular_candles.updated""",
-                    (symbol, now_seconds, json.dumps(bars)),
+                    (f"{symbol}:{max(years, known_years)}y", now_seconds, json.dumps(bars)),
                 )
-        if symbol in LISTING_STARTS:
-            first_trade = int(LISTING_STARTS[symbol].timestamp() * 1000)
-            bars = [bar for bar in bars if bar["timestamp"] >= first_trade]
-        after_hours = None
-        warning = None
+        bars = [bar for bar in bars if bar["timestamp"] >= first_ms]
+        quote = self.quote(symbol, bars=bars) if include_quote else {"afterHours": None}
+        return {"bars": bars, "source": "Alpaca SIP · 15-minute feed delay",
+                "synthetic": False, **quote}
+
+    def quote(self, symbol, bars=None):
+        if self.demo_mode:
+            return {"afterHours": None}
+        if bars is None:
+            bars = self.chart(symbol, include_quote=False)["bars"]
         try:
-            after_hours = self._session(ticker, cutoff, bars)
+            cutoff = datetime.now(timezone.utc) - timedelta(minutes=16)
+            return {"afterHours": self._session(self._ticker(symbol), cutoff, bars)}
         except OSError:
-            warning = "Extended-hours feed unavailable"
-        return {"bars": bars, "source": "Alpaca SIP · delayed", "synthetic": False, "afterHours": after_hours, "warning": warning}
+            return {"afterHours": None, "warning": "Extended-hours feed unavailable"}
 
     def profile(self, symbol, anchor):
         cutoff = datetime.now(timezone.utc) - timedelta(minutes=16)

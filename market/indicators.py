@@ -117,3 +117,30 @@ def calculate(bars, params):
     for row, fast, slow in zip(rows, k, d):
         row.update(stochasticK=fast, stochasticD=slow)
     return {"parameters": params, "rows": rows, "ichimokuProjection": ahead}
+
+
+def technical_summary(bars):
+    if not bars:
+        return {}
+    end = bars[-1]["timestamp"]
+    recent = [bar for bar in bars if bar["timestamp"] >= end - 52 * 7 * 86400000]
+    closes = [bar["close"] for bar in recent]
+    price = closes[-1]
+    averages = rolling_average(closes, 150)
+    sma = averages[-1]
+    distance = (price / sma - 1) * 100 if sma else None
+    trailing = averages[-20:]
+    increasing = len(trailing) == 20 and None not in trailing and all(
+        left < right for left, right in zip(trailing, trailing[1:])
+    )
+    typical = [(bar["high"] + bar["low"] + bar["close"]) / 3 for bar in recent[-20:]]
+    cci = None
+    if len(typical) == 20:
+        middle = fmean(typical)
+        deviation = fmean(abs(value - middle) for value in typical)
+        cci = (typical[-1] - middle) / (.015 * deviation) if deviation else 0
+    return {
+        "price": price, "sma150": sma, "high52Week": max(bar["high"] for bar in recent),
+        "distanceSma150": distance, "cci20": cci, "rsi14": rsi_series(closes[-126:], 14)[-1],
+        "screenerMatch": increasing and abs(distance) <= 6 if distance is not None else None,
+    }

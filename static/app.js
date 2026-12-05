@@ -1,3 +1,4 @@
+import { renderFundamentals, renderTechnical } from './stock-stats.js';
 import { registerDrawings } from './drawings.js';
 import { installDrawingController } from './drawing-controller.js';
 import { installTickerKeys } from './ticker-keys.js';
@@ -28,7 +29,18 @@ function start(library) {
   chart.setPeriod({ span: 1, type: 'day' });
   let active;
   let loadNumber = 0;
-  const chartData = (symbol, parameters) => request(`/api/chart/${symbol}?${parameters}`);
+  const chartData = (symbol, parameters, years = 1) => {
+    const query = new URLSearchParams(parameters);
+    query.set('years', years);
+    query.set('quote', '0');
+    return request(`/api/chart/${symbol}?${query}`);
+  };
+  function loading(message) {
+    element('loading-message').textContent = message;
+    element('chart-loading').hidden = !message;
+    element('chart').setAttribute('aria-busy', String(Boolean(message)));
+    element('more-history').disabled = Boolean(message) || !active || active.years >= 3;
+  }
   const drawings = installDrawingController({ chart, getContext: () => active, request, status });
   let updateBar;
   chart.setDataLoader({
@@ -58,15 +70,25 @@ function start(library) {
     colorMovement('regular', current && previous ? current.close - previous.close : 0);
     element('extended').textContent = data.afterHours && current
       ? `${movement(data.afterHours.price, current.close)} · ${quoteTime(data.afterHours.timestamp)} ET`
-      : data.warning || 'No quote available';
+      : data.warning || (data.quotePending ? 'Loading after-hours quote…' : 'No quote available');
     colorMovement('extended', data.afterHours && current ? data.afterHours.price - current.close : 0);
     element('source').textContent = data.source;
     element('demo-notice').hidden = !(data.synthetic ?? data.source === 'Synthetic demo');
   }
 
+  async function updateQuote(context) {
+    try {
+      const quote = await request(`/api/quote/${context.symbol}`);
+      if (active === context) updatePrices({ ...context.data, ...quote });
+    } catch {
+      if (active === context) updatePrices({ ...context.data, warning: 'Extended-hours feed unavailable' });
+    }
+  }
+
   async function openChart(symbol, exchangeHint) {
     const sequence = ++loadNumber;
-    status(`Loading ${symbol}…`);
+    status('');
+    loading(`Loading ${symbol} · last 52 weeks`);
     try {
       let data;
       if (exchangeHint) {
@@ -94,7 +116,7 @@ function start(library) {
       }
       if (sequence !== loadNumber) return;
       drawings.reset();
-      active = { symbol, bars: data.bars, analysis: data.indicators };
+      active = { symbol, bars: data.bars, analysis: data.indicators, years: 1, data };
       if (chart.getSymbol()?.ticker === symbol) chart.resetData();
       else chart.setSymbol({ ticker: symbol, pricePrecision: 2, volumePrecision: 0 });
       element('symbol').textContent = symbol;
@@ -102,25 +124,22 @@ function start(library) {
       element('exchange').value = exchange;
       element('ticker').value = ticker;
       const context = active;
-      const marketCap = element('market-cap');
-      marketCap.textContent = '…';
-      marketCap.title = '';
-      request(`/api/fundamentals/${symbol}`).then(data => {
-        if (active !== context) return;
-        marketCap.textContent = data.marketCap == null ? (data.note ?? 'No market cap reported') : new Intl.NumberFormat('en-US', {
-          style: 'currency', currency: data.currency, notation: 'compact', maximumFractionDigits: 2,
-        }).format(data.marketCap) + (data.synthetic ? ' (demo)' : '');
-        marketCap.title = data.note ?? '';
-      }).catch(error => {
-        if (active === context) marketCap.textContent = error.status === 404
-          ? 'Restart the local server to enable market cap'
-          : 'Market cap request failed';
+      renderFundamentals(null);
+      request(`/api/fundamentals/${symbol}`).then(result => {
+        if (active === context) renderFundamentals(result);
+      }).catch(() => {
+        if (active === context) renderFundamentals({ note: 'Fundamentals request failed.' });
       });
-      updatePrices(data);
+      updatePrices({ ...data, quotePending: !data.synthetic });
+      renderTechnical(data.technical);
+      if (!data.synthetic) updateQuote(context);
+      loading('');
       await drawings.refresh(active, true);
       if (sequence === loadNumber) status(data.bars.length ? '' : 'No daily bars returned.');
     } catch (error) {
       if (sequence === loadNumber) status(error.message);
+    } finally {
+      if (sequence === loadNumber) loading('');
     }
   }
 
@@ -140,6 +159,30 @@ function start(library) {
     drawings.refresh(active, true).catch(error => status(error.message));
   };
 
+  element('more-history').onclick = async () => {
+    const context = active;
+    if (!context || context.years >= 3) return;
+    const sequence = ++loadNumber;
+    const years = context.years + 1;
+    loading(`Loading ${context.symbol} · ${years} years of history`);
+    try {
+      const data = await chartData(context.symbol, indicatorParameters, years);
+      if (sequence !== loadNumber || context !== active) return;
+      context.years = years;
+      context.bars = data.bars;
+      context.analysis = data.indicators;
+      context.data = data;
+      drawings.cancel();
+      chart.resetData();
+      renderTechnical(data.technical);
+      if (data.bars.length) await drawings.refresh(context, true);
+    } catch (error) {
+      if (sequence === loadNumber) status(error.message);
+    } finally {
+      if (sequence === loadNumber) loading('');
+    }
+  };
+
   const indicatorParameters = installIndicators({
     library, chart, container: element('indicators'),
     getAnalysis: () => active?.analysis,
@@ -147,7 +190,7 @@ function start(library) {
     applySettings: async parameters => {
       const context = active;
       if (!context) throw new Error('Open a chart first.');
-      const data = await chartData(context.symbol, parameters);
+      const data = await chartData(context.symbol, parameters, context.years);
       if (active !== context) throw new Error('Apply settings again on the current chart.');
       context.analysis = data.indicators;
       context.bars = data.bars;
@@ -160,9 +203,13 @@ function start(library) {
     const context = active;
     if (!context || document.hidden) return;
     try {
-      const data = await chartData(context.symbol, indicatorParameters);
-      if (active !== context) return;
-      updatePrices(data);
+      const years = context.years;
+      const data = await chartData(context.symbol, indicatorParameters, years);
+      if (active !== context || context.years !== years) return;
+      context.data = data;
+      renderTechnical(data.technical);
+      if (data.synthetic) updatePrices(data);
+      else updateQuote(context);
       const bar = data.bars.at(-1);
       if (bar && updateBar?.symbol === context.symbol &&
           JSON.stringify(bar) !== JSON.stringify(context.bars.at(-1))) {
