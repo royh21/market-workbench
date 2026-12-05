@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Market Workbench</title>
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/klinecharts@10.1.1/dist/umd/klinecharts.min.js"></script>
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header>
+    <h1>Market Workbench</h1>
+    <form id="ticker-form">
+      <label>Exchange <select id="exchange"><option>NASDAQ</option><option>NYSE</option></select></label>
+      <label>Ticker <input id="ticker" value="AAPL" pattern="[A-Za-z][A-Za-z0-9.\-]{0,9}" maxlength="10" required></label>
+      <button>Open chart</button>
+    </form>
+  </header>
+  <main>
+    <section aria-label="Daily candlestick chart">
+      <div id="tools">
+        <select id="drawing-tool" aria-label="Drawing tool">
+          <option value="horizontalStraightLine">Horizontal line</option>
+          <option value="segment">Trendline</option>
+          <option value="fibonacciLine">Fibonacci</option>
+          <option value="rectangle">Rectangle</option>
+          <option value="priceRange">Price range</option>
+          <option value="brush">Brush</option>
+        </select>
+        <button id="draw">Draw</button>
+        <button id="cancel">Cancel drawing</button>
+        <details><summary>Indicators</summary><div id="indicators"></div></details>
+      </div>
+      <div id="chart"></div>
+      <p id="status" role="status"></p>
+    </section>
+    <aside>
+      <h2 id="symbol"></h2>
+      <dl>
+        <dt>Regular session</dt><dd id="regular">—</dd>
+        <dt>After hours</dt><dd id="extended">—</dd>
+        <dt>Data source</dt><dd id="source">—</dd>
+      </dl>
+      <div class="aside-heading"><h2>Drawings</h2><button id="refresh">Refresh</button></div>
+      <ul id="drawings"></ul>
+    </aside>
+  </main>
+</body>
+</html>

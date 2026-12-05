@@ -1,0 +1,98 @@
+import argparse
+import json
+import os
+import re
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from .provider import MarketData
+from .storage import DrawingStore
+
+ROOT = Path(__file__).resolve().parents[1]
+ROUTE = re.compile(r"/api/(chart|drawings)/((?:NYSE|NASDAQ):[A-Z][A-Z0-9.-]{0,9})(?:/([a-f0-9-]{36}))?")
+
+
+class Handler(SimpleHTTPRequestHandler):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, directory=str(ROOT / "static"), **kwargs)
+
+    def respond(self, status, payload):
+        content = json.dumps(payload, allow_nan=False).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(content)))
+        self.end_headers()
+        self.wfile.write(content)
+
+    def do_GET(self):
+        if self.path.startswith("/api/"):
+            self.api()
+        else:
+            super().do_GET()
+
+    def do_POST(self):
+        self.api()
+
+    do_PUT = do_POST
+    do_DELETE = do_POST
+
+    def api(self):
+        if self.headers.get("Host") not in {f"127.0.0.1:{self.server.server_port}", f"localhost:{self.server.server_port}"}:
+            self.respond(403, {"error": "Use the loopback address."})
+            return
+        origin = self.headers.get("Origin")
+        if origin and origin != f"http://{self.headers['Host']}":
+            self.respond(403, {"error": "Cross-origin requests are disabled."})
+            return
+        match = ROUTE.fullmatch(urlsplit(self.path).path)
+        if not match:
+            self.respond(404, {"error": "Unknown endpoint."})
+            return
+        resource, symbol, drawing_id = match.groups()
+        store = self.server.store
+        try:
+            if self.command == "GET" and not drawing_id:
+                data = self.server.provider.chart(symbol) if resource == "chart" else store.list(symbol)
+                self.respond(200, data)
+            elif resource == "drawings" and self.command in {"POST", "PUT"}:
+                if (self.command == "PUT") != bool(drawing_id):
+                    raise ValueError("Use POST for creation and PUT with an ID for updates.")
+                if self.headers.get_content_type() != "application/json":
+                    raise ValueError("Expected application/json.")
+                size = int(self.headers.get("Content-Length", 0))
+                if not 1 <= size <= 2_000_000:
+                    raise ValueError("Invalid request size.")
+                drawing = json.loads(self.rfile.read(size))
+                if not isinstance(drawing, dict):
+                    raise ValueError("Expected a drawing object.")
+                self.respond(201 if not drawing_id else 200, store.save(symbol, drawing, drawing_id))
+            elif resource == "drawings" and self.command == "DELETE" and drawing_id:
+                store.delete(symbol, drawing_id)
+                self.respond(200, {"deleted": drawing_id})
+            else:
+                self.respond(405, {"error": "Method unsupported for this endpoint."})
+        except KeyError:
+            self.respond(404, {"error": "Drawing or required data not found."})
+        except ValueError as error:
+            self.respond(400, {"error": str(error)})
+        except (RuntimeError, OSError) as error:
+            self.respond(503, {"error": str(error)})
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--demo", action="store_true")
+    parser.add_argument("--port", type=int, default=8765)
+    args = parser.parse_args()
+    data = Path(os.environ.get("MARKET_WORKBENCH_DATA", ROOT / "data")).expanduser()
+    with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
+        server.store = DrawingStore(data / ("demo-drawings.json" if args.demo else "drawings.json"))
+        server.provider = MarketData(data / "candles.sqlite", demo_mode=args.demo)
+        print(f"http://127.0.0.1:{server.server_port}", flush=True)
+        server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

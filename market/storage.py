@@ -1,0 +1,93 @@
+import json
+import os
+import tempfile
+from pathlib import Path
+from threading import Lock
+from uuid import uuid4
+
+TOOLS = {
+    "horizontalStraightLine": 1, "segment": 2, "fibonacciLine": 2,
+    "rectangle": 2, "priceRange": 2, "brush": None,
+}
+
+
+class DrawingStore:
+    def __init__(self, path):
+        self.path = Path(path)
+        self.lock = Lock()
+
+    def _read(self):
+        if self.path.exists():
+            data = json.loads(self.path.read_text())
+            if data["version"] != 1:
+                raise ValueError("Unsupported drawings file version")
+            return data
+        return {"version": 1, "symbols": {}}
+
+    def list(self, symbol):
+        with self.lock:
+            return self._read()["symbols"].get(symbol, [])
+
+    def save(self, symbol, drawing, drawing_id=None):
+        import math
+
+        name = drawing.get("name")
+        points = drawing.get("points")
+        if not isinstance(name, str) or name not in TOOLS or not isinstance(points, list):
+            raise ValueError("Invalid drawing tool or points")
+        count = TOOLS[name]
+        if (count is None and not 2 <= len(points) <= 20000) or (
+            count is not None and len(points) != count
+        ):
+            raise ValueError("Invalid number of drawing points")
+        anchors = []
+        for point in points:
+            if not isinstance(point, dict):
+                raise ValueError("Invalid drawing point")
+            timestamp, value = point.get("timestamp"), point.get("value")
+            if type(timestamp) is not int or timestamp <= 0:
+                raise ValueError("Timestamp must be a positive integer in milliseconds")
+            if type(value) not in (int, float) or not math.isfinite(value):
+                raise ValueError("Price must be finite")
+            anchors.append({"timestamp": timestamp, "value": value})
+
+        entry = {"id": drawing_id or str(uuid4()), "name": name, "points": anchors}
+        with self.lock:
+            data = self._read()
+            entries = data["symbols"].setdefault(symbol, [])
+            if drawing_id:
+                for index, existing in enumerate(entries):
+                    if existing["id"] == drawing_id:
+                        entries[index] = entry
+                        break
+                else:
+                    raise KeyError(drawing_id)
+            else:
+                entries.append(entry)
+            self._write(data)
+        return entry
+
+    def delete(self, symbol, drawing_id):
+        with self.lock:
+            data = self._read()
+            entries = data["symbols"].get(symbol, [])
+            remaining = [entry for entry in entries if entry["id"] != drawing_id]
+            if len(remaining) == len(entries):
+                raise KeyError(drawing_id)
+            data["symbols"][symbol] = remaining
+            self._write(data)
+
+    def _write(self, data):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(
+            mode="w", dir=self.path.parent, delete=False, encoding="utf-8"
+        ) as handle:
+            temporary = Path(handle.name)
+            try:
+                json.dump(data, handle, indent=2, allow_nan=False)
+                handle.write("\n")
+                handle.flush()
+                os.fsync(handle.fileno())
+                os.replace(temporary, self.path)
+            finally:
+                temporary.unlink(missing_ok=True)

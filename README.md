@@ -1,0 +1,31 @@
+# Market Workbench
+
+A personal daily charting workspace for NYSE and Nasdaq equities.
+
+## Run locally
+
+Requires Python 3.10 or later and a browser that can load KLineChart 10.1.1 from jsDelivr. Run from the repository root.
+
+```sh
+python3 -m market.server --demo
+```
+
+Open [the local app](http://127.0.0.1:8765). Demo candles are synthetic. To use the provisional Alpaca adapter, export `APCA_API_KEY_ID` and `APCA_API_SECRET_KEY` in your shell and run `python3 -m market.server`. The adapter requests historical SIP with a 16-minute cutoff for the 15-minute entitlement window. Feed availability depends on the account. See [STATUS.md](STATUS.md) for validation still needed.
+
+Drawings live in `data/drawings.json`, or `data/demo-drawings.json` in demo mode. To choose a different local folder, set `MARKET_WORKBENCH_DATA`. The SQLite candle cache is disposable. Back up the drawing file separately. Use one running writer per data directory.
+
+## Local API for Codex
+
+Use a qualified symbol such as `NASDAQ:AAPL` or `NYSE:IBM`. Each drawing point has a numeric price and an epoch timestamp in milliseconds. Use timestamps from returned candles to anchor drawings precisely.
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/chart/NASDAQ:AAPL` | Read daily OHLCV and extended-hours data |
+| GET | `/api/drawings/NASDAQ:AAPL` | List saved annotations |
+| POST | `/api/drawings/NASDAQ:AAPL` | Create an annotation with a tool name and points |
+| PUT | `/api/drawings/NASDAQ:AAPL/<id>` | Update an annotation |
+| DELETE | `/api/drawings/NASDAQ:AAPL/<id>` | Delete an annotation |
+
+POST and PUT take JSON such as `{"name":"horizontalStraightLine","points":[{"timestamp":1764546000000,"value":220}]}`. The drawing sidebar's Refresh button loads changes made through the API.
+
+Run the server, storage, and market adapter from `market/`. Browser code lives in `static/`. Add coherent feature branches when work spans several changes and update STATUS.md with verification and remaining work.
