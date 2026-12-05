@@ -65,6 +65,15 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(len(data["bins"]), 24)
 
+    def test_demo_ticker_lookup_and_market_cap(self):
+        self.assertEqual(self.request("/api/symbol/IBM?exchange=NASDAQ"), (200, {"symbol": "NYSE:IBM"}))
+        self.assertEqual(self.request("/api/symbol/AAPL?exchange=NYSE"), (200, {"symbol": "NASDAQ:AAPL"}))
+        status, data = self.request("/api/fundamentals/NYSE:IBM")
+        self.assertEqual(status, 200)
+        self.assertTrue(data["synthetic"])
+        self.assertEqual(data["currency"], "USD")
+        self.assertGreater(data["marketCap"], 0)
+
     def test_drawing_crud_and_persistence(self):
         path = "/api/drawings/NASDAQ:AAPL"
         payload = {"name": "horizontalStraightLine", "points": [{"timestamp": 1700000000000, "value": 125}]}

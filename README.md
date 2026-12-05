@@ -14,12 +14,20 @@ Open [the local app](http://127.0.0.1:8765). Demo candles are synthetic. To use 
 
 Drawings live in `data/drawings.json`, or `data/demo-drawings.json` in demo mode. To choose a different local folder, set `MARKET_WORKBENCH_DATA`. The SQLite candle cache is disposable. Back up the drawing file separately. Use one running writer per data directory.
 
+## Chart controls
+
+Type a ticker from the chart and press Enter to open it. Esc cancels. Fast ticker entry looks up the exchange automatically in market-data mode. Indicators opens a floating panel where each Style section controls line color and thickness or volume colors. Preferences are saved in the current browser.
+
+Set `FINNHUB_API_KEY` on the server to enable live-mode market-cap data. Demo mode includes a clearly labeled synthetic value. Candle data works independently of the market-cap provider.
+
 ## Local API for Codex
 
 Use a qualified symbol such as `NASDAQ:AAPL` or `NYSE:IBM`. Each drawing point has a numeric price and an epoch timestamp in milliseconds. Use timestamps from returned candles to anchor drawings precisely.
 
 | Method | Path | Purpose |
 |---|---|---|
+| GET | `/api/symbol/AAPL` | Resolve a ticker to its listing exchange |
+| GET | `/api/fundamentals/NASDAQ:AAPL` | Read market capitalization |
 | GET | `/api/chart/NASDAQ:AAPL` | Read daily OHLCV, indicator values, and extended-hours data |
 | GET | `/api/profile/NASDAQ:AAPL?anchor=<epoch-ms>` | Read estimated anchored volume bins |
 | GET | `/api/drawings/NASDAQ:AAPL` | List saved annotations |

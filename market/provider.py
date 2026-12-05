@@ -58,9 +58,24 @@ class MarketData:
             return json.load(response)
 
     @lru_cache(maxsize=256)
+    def _asset(self, ticker):
+        return self._request(f"assets/{quote(ticker, safe='')}", trading=True)
+
+    def resolve_symbol(self, ticker, fallback):
+        if self.demo_mode:
+            nasdaq = {"AAPL", "AMZN", "GOOG", "GOOGL", "META", "MSFT", "NVDA", "TSLA", "WMT"}
+            nyse = {"BRK.B", "DIS", "IBM", "JPM", "KO", "XOM"}
+            exchange = "NASDAQ" if ticker in nasdaq else "NYSE" if ticker in nyse else fallback
+            return f"{exchange}:{ticker}"
+        asset = self._asset(ticker)
+        exchange = asset.get("exchange")
+        if exchange not in {"NYSE", "NASDAQ"}:
+            raise ValueError(f"{ticker} is outside NYSE and Nasdaq coverage.")
+        return f"{exchange}:{asset['symbol']}"
+
     def _ticker(self, symbol):
         exchange, ticker = symbol.split(":")
-        asset = self._request(f"assets/{quote(ticker, safe='')}", trading=True)
+        asset = self._asset(ticker)
         if asset.get("exchange") != exchange:
             raise ValueError(f"{ticker} is not listed on {exchange} in the provider's asset directory.")
         return quote(asset["symbol"], safe="")

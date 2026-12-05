@@ -4,14 +4,16 @@ import os
 import re
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
 
+from .fundamentals import market_cap
 from .indicators import calculate, settings
 from .provider import MarketData
 from .storage import DrawingStore
 
 ROOT = Path(__file__).resolve().parents[1]
-ROUTE = re.compile(r"/api/(chart|drawings|profile)/((?:NYSE|NASDAQ):[A-Z][A-Z0-9.-]{0,9})(?:/([a-f0-9-]{36}))?")
+ROUTE = re.compile(r"/api/(chart|drawings|profile|fundamentals)/((?:NYSE|NASDAQ):[A-Z][A-Z0-9.-]{0,9})(?:/([a-f0-9-]{36}))?")
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -48,7 +50,26 @@ class Handler(SimpleHTTPRequestHandler):
             self.respond(403, {"error": "Cross-origin requests are disabled."})
             return
         url = urlsplit(self.path)
+        lookup = re.fullmatch(r"/api/symbol/([A-Z][A-Z0-9.-]{0,9})", url.path)
         match = ROUTE.fullmatch(url.path)
+        if lookup and self.command == "GET":
+            fallback = parse_qs(url.query).get("exchange", ["NASDAQ"])[-1]
+            if fallback not in {"NASDAQ", "NYSE"}:
+                self.respond(400, {"error": "Unknown exchange."})
+                return
+            try:
+                symbol = self.server.provider.resolve_symbol(lookup[1], fallback)
+                self.respond(200, {"symbol": symbol})
+            except ValueError as error:
+                self.respond(400, {"error": str(error)})
+            except HTTPError as error:
+                if error.code == 404:
+                    self.respond(404, {"error": f"Ticker {lookup[1]} was not found."})
+                else:
+                    self.respond(503, {"error": "Ticker lookup unavailable."})
+            except (OSError, RuntimeError) as error:
+                self.respond(503, {"error": str(error)})
+            return
         if not match:
             self.respond(404, {"error": "Unknown endpoint."})
             return
@@ -61,6 +82,8 @@ class Handler(SimpleHTTPRequestHandler):
                     params = settings(query)
                     data = self.server.provider.chart(symbol)
                     data["indicators"] = calculate(data["bars"], params)
+                elif resource == "fundamentals":
+                    data = market_cap(symbol, demo=self.server.provider.demo_mode)
                 elif resource == "profile":
                     anchor = int(query.get("anchor", ["0"])[-1])
                     if not 0 < anchor < 4102444800000:

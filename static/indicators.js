@@ -12,9 +12,17 @@ const definitions = [
     defaults: '9,26,52,26', lines: ['conversion', 'base', 'spanA', 'spanB', 'lagging'], onCandles: true },
 ];
 
+const LINE_LABELS = {
+  sma1: 'First SMA', sma2: 'Second SMA', sma3: 'Third SMA', sma4: 'Fourth SMA',
+  stochasticK: '%K', stochasticD: '%D', rsi: 'RSI', cci: 'CCI',
+  bandUpper: 'Upper band', bandMiddle: 'Middle band', bandLower: 'Lower band',
+  conversion: 'Conversion', base: 'Base', spanA: 'Span A', spanB: 'Span B', lagging: 'Lagging',
+};
+const VOLUME_LABELS = ['Up candle', 'Down candle', 'Flat candle'];
+const VOLUME_COLORS = ['#2dc08e', '#f05e75', '#90a4af'];
 const COLORS = ['#65bafa', '#ebac59', '#55c9a9', '#e37f90', '#baa8f4'];
 
-function drawCloud({ ctx, xAxis, yAxis, visibleRange }, data) {
+function drawCloud({ ctx, xAxis, yAxis, visibleRange }, data, styles) {
   if (!data || !xAxis?.convertToPixel || !yAxis?.convertToPixel) return false;
   const { rows, ichimokuProjection } = data;
   const allRows = rows.concat(ichimokuProjection);
@@ -31,7 +39,7 @@ function drawCloud({ ctx, xAxis, yAxis, visibleRange }, data) {
     const lowerLeft = yAxis.convertToPixel(previous.spanB);
     const upperRight = yAxis.convertToPixel(row.spanA);
     const lowerRight = yAxis.convertToPixel(row.spanB);
-    ctx.fillStyle = row.spanA >= row.spanB ? '#55c9a930' : '#e37f9030';
+    ctx.fillStyle = `${styles[row.spanA >= row.spanB ? 2 : 3].color}30`;
     ctx.beginPath();
     ctx.moveTo(left, upperLeft);
     ctx.lineTo(right, upperRight);
@@ -40,8 +48,9 @@ function drawCloud({ ctx, xAxis, yAxis, visibleRange }, data) {
     ctx.closePath();
     ctx.fill();
     if (index >= rows.length) {
-      for (const [from, to, color] of [[upperLeft, upperRight, COLORS[2]], [lowerLeft, lowerRight, COLORS[3]]]) {
-        ctx.strokeStyle = color;
+      for (const [from, to, style] of [[upperLeft, upperRight, styles[2]], [lowerLeft, lowerRight, styles[3]]]) {
+        ctx.strokeStyle = style.color;
+        ctx.lineWidth = style.size;
         ctx.beginPath();
         ctx.moveTo(left, from);
         ctx.lineTo(right, to);
@@ -59,33 +68,59 @@ export function installIndicators({ library, chart, container, getAnalysis, appl
   for (const definition of definitions) {
     const { key, title, lines, bar, onCandles, range, defaults } = definition;
     const name = `MW_${key}`;
+    const styleKey = `indicator-style:${key}`;
+    let saved;
+    try { saved = JSON.parse(localStorage.getItem(styleKey)); } catch { saved = null; }
+    const styleOptions = (bar ? VOLUME_COLORS : lines.map((_, index) => COLORS[index])).map((color, index) => {
+      const preference = saved?.[index];
+      const size = Number(preference?.size);
+      return {
+        color: /^#[0-9a-f]{6}$/i.test(preference?.color) ? preference.color : color,
+        size: Number.isInteger(size) && size >= 1 && size <= 8 ? size : 2,
+      };
+    });
+    const figureStyles = () => bar
+      ? { bars: styleOptions.map(({ color }) => ({ style: 'fill', color, upColor: color, downColor: color, noChangeColor: color })) }
+      : { lines: styleOptions.map(({ color, size }) => ({ style: 'solid', color, size })) };
+
     library.registerIndicator({
       name,
       shortName: title,
       series: onCandles ? 'price' : bar ? 'volume' : 'normal',
       ...(range ? { minValue: range[0], maxValue: range[1] } : {}),
-      figures: lines.map((line, index) => ({
-        key: line, title: `${line}: `, type: bar ? 'bar' : 'line',
-        ...(bar ? { baseValue: 0 } : { styles: () => ({ color: COLORS[index] }) }),
-      })),
+      figures: bar
+        ? VOLUME_LABELS.map((_, index) => ({
+          key: `volume${index}`, title: 'Volume: ', type: 'bar', baseValue: 0,
+          styles: () => ({ style: 'fill', color: styleOptions[index].color }),
+        }))
+        : lines.map(line => ({ key: line, title: `${LINE_LABELS[line]}: `, type: 'line' })),
+      styles: figureStyles(),
       calc: bars => {
         const rows = new Map(getAnalysis()?.rows.map(row => [row.timestamp, row]));
-        return bars.map(bar => rows.get(bar.timestamp) ?? {});
+        return bars.map(candle => {
+          if (!bar) return rows.get(candle.timestamp) ?? {};
+          const direction = candle.close > candle.open ? 0 : candle.close < candle.open ? 1 : 2;
+          return { [`volume${direction}`]: candle.volume };
+        });
       },
-      ...(key === 'ichimoku' ? { draw: params => drawCloud(params, getAnalysis()) } : {}),
+      ...(key === 'ichimoku' ? { draw: params => drawCloud(params, getAnalysis(), styleOptions) } : {}),
     });
 
     const row = document.createElement('div');
+    row.className = 'indicator-row';
+    const controls = document.createElement('div');
+    controls.className = 'indicator-controls';
+    row.append(controls);
     const label = document.createElement('label');
     const toggle = document.createElement('input');
     toggle.type = 'checkbox';
     toggle.checked = localStorage.getItem(`indicator:${key}`) === 'true' ||
       (key === 'sma' && localStorage.getItem(`indicator:${key}`) === null);
     label.append(toggle, title);
-    row.append(label);
+    controls.append(label);
     function setVisible() {
       if (toggle.checked) {
-        chart.createIndicator({ name, ...(onCandles ? { paneId: 'candle_pane' } : {}) }, Boolean(onCandles));
+        chart.createIndicator({ name, styles: figureStyles(), ...(onCandles ? { paneId: 'candle_pane' } : {}) }, Boolean(onCandles));
       } else {
         chart.removeIndicator({ name });
       }
@@ -120,8 +155,46 @@ export function installIndicators({ library, chart, container, getAnalysis, appl
           inputs.forEach(field => { field.disabled = false; });
         }
       };
-      row.append(input);
+      controls.append(input);
     }
+    function updateStyle() {
+      localStorage.setItem(styleKey, JSON.stringify(styleOptions));
+      if (toggle.checked) chart.overrideIndicator({ name, styles: figureStyles() });
+    }
+    const panel = document.createElement('details');
+    panel.className = 'indicator-styles';
+    const summary = document.createElement('summary');
+    summary.textContent = 'Style';
+    panel.append(summary);
+    styleOptions.forEach((style, index) => {
+      const label = document.createElement('label');
+      const line = bar ? VOLUME_LABELS[index] : LINE_LABELS[lines[index]];
+      const color = document.createElement('input');
+      color.type = 'color';
+      color.value = style.color;
+      color.setAttribute('aria-label', `${title} ${line} color`);
+      color.onchange = () => { style.color = color.value; updateStyle(); };
+      label.append(line, color);
+      if (!bar) {
+        const size = document.createElement('input');
+        size.type = 'number';
+        size.min = '1';
+        size.max = '8';
+        size.value = String(style.size);
+        size.setAttribute('aria-label', `${title} ${line} thickness`);
+        size.onchange = () => {
+          if (!size.checkValidity() || !size.value) {
+            size.value = String(style.size);
+            return;
+          }
+          style.size = Number(size.value);
+          updateStyle();
+        };
+        label.append(size);
+      }
+      panel.append(label);
+    });
+    row.append(panel);
     container.append(row);
   }
   return parameters;

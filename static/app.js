@@ -1,4 +1,5 @@
 import { drawingPoints, registerDrawings } from './drawings.js';
+import { installTickerKeys } from './ticker-keys.js';
 import { installIndicators } from './indicators.js';
 
 const element = id => document.getElementById(id);
@@ -25,6 +26,7 @@ function start(library) {
   let active;
   let draft;
   let loadNumber = 0;
+  let lookupNumber = 0;
   let drawingsNumber = 0;
   let renderNumber = 0;
   let undo = [];
@@ -50,10 +52,16 @@ function start(library) {
       const sign = change >= 0 ? '+' : '−';
       return `${dollars(price)} · ${sign}${dollars(Math.abs(change))} (${sign}${Math.abs(change / baseline * 100).toFixed(2)}%)`;
     };
+    function colorMovement(id, delta) {
+      element(id).classList.toggle('price-up', delta > 0);
+      element(id).classList.toggle('price-down', delta < 0);
+    }
     element('regular').textContent = current ? movement(current.close, previous?.close) : '—';
+    colorMovement('regular', current && previous ? current.close - previous.close : 0);
     element('extended').textContent = data.afterHours && current
       ? `${movement(data.afterHours.price, current.close)} · ${quoteTime(data.afterHours.timestamp)} ET`
       : data.warning || 'No quote available';
+    colorMovement('extended', data.afterHours && current ? data.afterHours.price - current.close : 0);
     element('source').textContent = data.source;
   }
 
@@ -142,6 +150,22 @@ function start(library) {
       if (chart.getSymbol()?.ticker === symbol) chart.resetData();
       else chart.setSymbol({ ticker: symbol, pricePrecision: 2, volumePrecision: 0 });
       element('symbol').textContent = symbol;
+      const [exchange, ticker] = symbol.split(':');
+      element('exchange').value = exchange;
+      element('ticker').value = ticker;
+      const context = active;
+      const marketCap = element('market-cap');
+      marketCap.textContent = '…';
+      marketCap.title = '';
+      request(`/api/fundamentals/${symbol}`).then(data => {
+        if (active !== context) return;
+        marketCap.textContent = data.marketCap == null ? '—' : new Intl.NumberFormat('en-US', {
+          style: 'currency', currency: data.currency, notation: 'compact', maximumFractionDigits: 2,
+        }).format(data.marketCap) + (data.synthetic ? ' (demo)' : '');
+        marketCap.title = data.note ?? '';
+      }).catch(() => {
+        if (active === context) marketCap.textContent = 'Unavailable';
+      });
       updatePrices(data);
       await refreshDrawings(active);
       if (sequence === loadNumber) status(data.bars.length ? '' : 'No daily bars returned.');
@@ -152,11 +176,31 @@ function start(library) {
 
   element('ticker-form').onsubmit = event => {
     event.preventDefault();
+    ++lookupNumber;
     openChart(`${element('exchange').value}:${element('ticker').value.toUpperCase()}`);
   };
   element('cancel').onclick = cancelDrawing;
-  document.addEventListener('keydown', event => {
-    if (event.key === 'Escape') cancelDrawing();
+  installTickerKeys({
+    input: element('ticker'), exchange: element('exchange'), form: element('ticker-form'),
+    onEscape: () => {
+      if (element('indicator-menu').open) element('indicator-menu').open = false;
+      else cancelDrawing();
+    },
+    openTyped: async (ticker, exchange) => {
+      const lookup = ++lookupNumber;
+      ++loadNumber;
+      status(`Looking up ${ticker}…`);
+      try {
+        const result = await request(`/api/symbol/${ticker}?exchange=${exchange}`);
+        if (lookup === lookupNumber) await openChart(result.symbol);
+      } catch (error) {
+        if (lookup === lookupNumber) status(error.message);
+      }
+    },
+  });
+  document.addEventListener('pointerdown', event => {
+    const menu = element('indicator-menu');
+    if (menu.open && !menu.contains(event.target)) menu.open = false;
   });
   element('undo').onclick = async () => {
     const context = active;

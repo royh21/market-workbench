@@ -8,9 +8,16 @@
 - Fibonacci, horizontal lines, trendlines, rectangles, price and percentage range, brush, and anchored volume profile. Volume profile uses 24 price bins and approximates volume distribution using 30-minute bars. Demo mode uses synthetic data.
 - Local HTTP API for candles, indicator values, profile data, and drawing CRUD. The chart periodically picks up API edits. Drawing data is saved per exchange and ticker in one versioned JSON file. SQLite caches retrievable candles.
 
+## Chart feedback
+
+- Color-coded regular and after-hours moves and candle-matched volume.
+- Keyboard ticker entry with automatic exchange lookup and Esc cancellation.
+- Floating indicator panel with persistent per-line style settings.
+- Optional Finnhub market-cap lookup, with synthetic values in demo mode.
+
 ## Verified in the development environment
 
-- Python compilation, frontend startup and drawing round trip with a stub chart adapter, and five Python regression tests.
+- Python compilation, frontend startup and drawing round trip with a stub chart adapter, and six Python regression tests.
 - The tests exercise the HTTP handler with in-memory connections, 31 drawings, per-symbol isolation, persistence across store instances, update and delete, indicator calculations, profile volume conservation, and an early-close after-hours fixture.
 
 ## Acceptance and follow-up
