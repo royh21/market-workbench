@@ -49,8 +49,9 @@ export function registerDrawings(library, chart) {
     createPointFigures({ coordinates, overlay, bounding }) {
       const [first, second] = coordinates;
       if (!second) return [];
-      const right = Math.max(first.x, second.x);
-      const label = Math.max(0, Math.min(right + 5, (bounding?.width ?? right + 85) - 80));
+      const right = (bounding?.width ?? chart.getSize?.('candle_pane', 'main')?.width
+        ?? Math.max(first.x, second.x)) - 1;
+      const label = Math.max(0, right - 8);
       const left = Math.min(first.x, second.x);
       return FIBONACCI_LEVELS.flatMap(([level, color]) => {
         const y = second.y + (first.y - second.y) * level;
@@ -58,7 +59,7 @@ export function registerDrawings(library, chart) {
           (overlay.points[0].value - overlay.points[1].value) * level;
         return [
           { type: 'line', attrs: { coordinates: [{ x: left, y }, { x: right, y }] }, styles: { ...overlay.styles?.line, color } },
-          { type: 'text', attrs: { x: label, y, baseline: 'middle', text: `${(level * 100).toFixed(1)}% · ${price.toFixed(2)}` },
+          { type: 'text', attrs: { x: label, y, align: 'right', baseline: 'middle', text: `${(level * 100).toFixed(1)}% · ${price.toFixed(2)}` },
             styles: { ...overlay.styles?.text, color } },
         ];
       });

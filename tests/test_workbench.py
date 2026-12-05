@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 from market.indicators import DEFAULTS, calculate, settings
 from market.profile import volume_profile
-from market.provider import MarketData, NEW_YORK
+from market.provider import MarketData, NEW_YORK, demo, listing_floor
 from market.server import Handler
 from market.storage import DrawingStore
 
@@ -116,6 +116,15 @@ class ApiTests(unittest.TestCase):
 
 
 class AnalysisTests(unittest.TestCase):
+    def test_reused_ticker_starts_at_current_listing(self):
+        now = datetime(2026, 6, 15, tzinfo=NEW_YORK)
+        ipo = datetime(2026, 6, 12, tzinfo=NEW_YORK)
+        first = int(ipo.timestamp() * 1000)
+        self.assertEqual(demo("NASDAQ:SPCX", now)[0]["timestamp"], first)
+        self.assertLess(demo("NASDAQ:NVDA", now)[0]["timestamp"], first)
+        self.assertEqual(listing_floor("NASDAQ:SPCX", datetime(2025, 1, 1, tzinfo=NEW_YORK)), ipo)
+        self.assertEqual(demo("NASDAQ:SPCX", datetime(2026, 6, 11, tzinfo=NEW_YORK)), [])
+
     def test_flat_market(self):
         bars = [
             {"timestamp": index, "low": 10, "high": 10, "close": 10, "volume": 2}

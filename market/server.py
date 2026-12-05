@@ -155,7 +155,8 @@ def main():
         ).expanduser()
         server.store = DrawingStore(drawings)
         server.provider = MarketData(data / "candles.sqlite", demo_mode=args.demo)
-        print(f"http://127.0.0.1:{server.server_port}", flush=True)
+        mode = "synthetic demo data" if args.demo else "Alpaca SIP market data"
+        print(f"http://127.0.0.1:{server.server_port} ({mode})", flush=True)
         server.serve_forever()
 
 

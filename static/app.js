@@ -61,6 +61,7 @@ function start(library) {
       : data.warning || 'No quote available';
     colorMovement('extended', data.afterHours && current ? data.afterHours.price - current.close : 0);
     element('source').textContent = data.source;
+    element('demo-notice').hidden = !(data.synthetic ?? data.source === 'Synthetic demo');
   }
 
   async function openChart(symbol, exchangeHint) {

@@ -15,6 +15,13 @@ from zoneinfo import ZoneInfo
 from .profile import volume_profile
 
 NEW_YORK = ZoneInfo("America/New_York")
+# The ticker previously belonged to a fund that changed its symbol to SPCK.
+LISTING_STARTS = {"NASDAQ:SPCX": datetime(2026, 6, 12, tzinfo=NEW_YORK)}
+
+
+def listing_floor(symbol, start):
+    return max(start, LISTING_STARTS.get(symbol, start))
+
 
 
 def demo(symbol, now):
@@ -22,7 +29,8 @@ def demo(symbol, now):
     price = 80 + rng.random() * 150
     bars = []
     day = now.astimezone(NEW_YORK).replace(hour=0, minute=0, second=0, microsecond=0)
-    for offset in reversed(range(780)):
+    first = listing_floor(symbol, day - timedelta(days=779))
+    for offset in reversed(range(max(0, (day - first).days + 1))):
         session = day - timedelta(days=offset)
         if session.weekday() >= 5:
             continue
@@ -63,7 +71,7 @@ class MarketData:
 
     def resolve_symbol(self, ticker, fallback):
         if self.demo_mode:
-            nasdaq = {"AAPL", "AMZN", "GOOG", "GOOGL", "META", "MSFT", "NVDA", "TSLA", "WMT"}
+            nasdaq = {"AAPL", "AMZN", "GOOG", "GOOGL", "META", "MSFT", "NVDA", "SPCX", "TSLA", "WMT"}
             nyse = {"BRK.B", "DIS", "IBM", "JPM", "KO", "XOM"}
             exchange = "NASDAQ" if ticker in nasdaq else "NYSE" if ticker in nyse else fallback
             return f"{exchange}:{ticker}"
@@ -124,6 +132,8 @@ class MarketData:
             params["page_token"] = token
 
     def _regular_bars(self, ticker, first, cutoff, *, timeframe="30Min"):
+        if first > cutoff:
+            return
         local_cutoff = cutoff.astimezone(NEW_YORK)
         sessions = self._calendar(first.date().isoformat(), local_cutoff.date().isoformat())
         for bar in self._bars(
@@ -154,7 +164,7 @@ class MarketData:
     def chart(self, symbol):
         now = datetime.now(timezone.utc)
         if self.demo_mode:
-            return {"bars": demo(symbol, now), "source": "Synthetic demo", "afterHours": None}
+            return {"bars": demo(symbol, now), "source": "Synthetic demo", "synthetic": True, "afterHours": None}
 
         ticker = self._ticker(symbol)
         self.cache.parent.mkdir(parents=True, exist_ok=True)
@@ -171,7 +181,7 @@ class MarketData:
             same_day = cached_day == cutoff_day.date()
             first = cutoff_day if same_day else cutoff_day - timedelta(days=1100)
             past = [] if same_day else self._daily_bars(
-                self._regular_bars(ticker, first, cutoff_day - timedelta(microseconds=1))
+                self._regular_bars(ticker, listing_floor(symbol, first), cutoff_day - timedelta(microseconds=1))
             )
             current = self._daily_bars(self._regular_bars(ticker, cutoff_day, cutoff, timeframe="1Min"))
             midnight = int(cutoff_day.timestamp() * 1000)
@@ -184,17 +194,20 @@ class MarketData:
                     WHERE excluded.updated >= regular_candles.updated""",
                     (symbol, now_seconds, json.dumps(bars)),
                 )
+        if symbol in LISTING_STARTS:
+            first_trade = int(LISTING_STARTS[symbol].timestamp() * 1000)
+            bars = [bar for bar in bars if bar["timestamp"] >= first_trade]
         after_hours = None
         warning = None
         try:
             after_hours = self._session(ticker, cutoff, bars)
         except OSError:
             warning = "Extended-hours feed unavailable"
-        return {"bars": bars, "source": "Alpaca SIP · delayed", "afterHours": after_hours, "warning": warning}
+        return {"bars": bars, "source": "Alpaca SIP · delayed", "synthetic": False, "afterHours": after_hours, "warning": warning}
 
     def profile(self, symbol, anchor):
         cutoff = datetime.now(timezone.utc) - timedelta(minutes=16)
-        first = datetime.fromtimestamp(anchor / 1000, NEW_YORK)
+        first = listing_floor(symbol, datetime.fromtimestamp(anchor / 1000, NEW_YORK))
         if cutoff - first > timedelta(days=1100):
             raise ValueError("Select an anchor within the last three years.")
         if first > cutoff:

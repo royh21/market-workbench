@@ -59,3 +59,5 @@ li { display: flex; align-items: center; justify-content: space-between; gap: .5
 #drawing-style form h2 { margin: 0; }
 #drawing-style input { width: 4rem; }
 .dialog-buttons { display: flex; justify-content: end; gap: .5rem; }
+
+#demo-notice { margin: 0 0 .75rem; padding: .5rem .75rem; border-left: 3px solid #facc66; background: #30291b; color: #ffe0a0; }

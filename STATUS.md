@@ -22,9 +22,15 @@
 - Right-side Fibonacci labels and right-aligned anchored profile bars with up/down volume.
 - HTTP regression coverage for deleting and restoring the same ID with its style intact.
 
+## Data provenance
+
+- Demo mode shows a visible simulated-data banner.
+- Nasdaq reused SPCX for SpaceX after the prior ETF changed its ticker to SPCK. The server clamps SpaceX history and profile requests to the June 12, 2026 listing date and filters older cached candles on read.
+- Fibonacci retracements extend to the right edge of the visible chart.
+
 ## Verified in the development environment
 
-- Python compilation, frontend startup and drawing round trip with a stub chart adapter, and eight Python regression tests.
+- Python compilation, frontend startup and drawing round trip with a stub chart adapter, and nine Python regression tests.
 - The tests exercise the HTTP handler with in-memory connections, 31 drawings, per-symbol isolation, persistence across store instances, update and delete, indicator calculations, profile volume conservation, and an early-close after-hours fixture.
 
 ## Acceptance and follow-up
