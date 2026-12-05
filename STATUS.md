@@ -30,13 +30,13 @@
 
 ## Loading and sidebar
 
-- Charts initially request 52 weeks of regular-session candles. Additional years are loaded on demand and cached history from the current session is reused.
+- Charts load three years of regular-session candles. The cache carries completed sessions across days when an overlapping session matches the feed.
 - Loading overlays identify the requested ticker and range. Extended-hours quotes and Yahoo Finance fundamentals load separately.
 - The sidebar includes the fields from the existing scrutiny scripts. The annual liabilities-to-equity calculation is explicitly labeled. Finnhub is an optional market-cap fallback.
 
 ## Verified in the development environment
 
-- Python compilation, frontend startup and drawing round trip with a stub chart adapter, and ten Python regression tests.
+- Python compilation, frontend startup and drawing round trip with a stub chart adapter, and eleven Python regression tests.
 - The tests exercise the HTTP handler with in-memory connections, 31 drawings, per-symbol isolation, persistence across store instances, update and delete, indicator calculations, profile volume conservation, and an early-close after-hours fixture.
 
 ## Acceptance and follow-up

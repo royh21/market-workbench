@@ -29,7 +29,7 @@ def demo(symbol, now):
     price = 80 + rng.random() * 150
     bars = []
     day = now.astimezone(NEW_YORK).replace(hour=0, minute=0, second=0, microsecond=0)
-    first = listing_floor(symbol, day - timedelta(days=779))
+    first = listing_floor(symbol, day - timedelta(weeks=156))
     for offset in reversed(range(max(0, (day - first).days + 1))):
         session = day - timedelta(days=offset)
         if session.weekday() >= 5:
@@ -165,7 +165,24 @@ class MarketData:
                 daily["volume"] += bar["volume"]
         return list(days.values())
 
-    def chart(self, symbol, years=1, include_quote=True):
+    def _refresh_completed_history(self, ticker, first, cutoff_day, cached, cached_day):
+        end = cutoff_day - timedelta(microseconds=1)
+        # The last cached session may be partial. Use an earlier completed
+        # session as an overlap check for price adjustments and corrections.
+        final_before_update = [
+            bar for bar in cached
+            if bar["timestamp"] < cached_day.timestamp() * 1000
+        ]
+        if final_before_update:
+            anchor = final_before_update[-1]
+            start = datetime.fromtimestamp(anchor["timestamp"] / 1000, NEW_YORK)
+            if start >= first:
+                tail = self._daily_bars(self._regular_bars(ticker, start, end))
+                if tail and tail[0] == anchor:
+                    return final_before_update[:-1] + tail
+        return self._daily_bars(self._regular_bars(ticker, first, end))
+
+    def chart(self, symbol, years=3, include_quote=True):
         now = datetime.now(timezone.utc)
         if self.demo_mode:
             return {"bars": [bar for bar in demo(symbol, now) if bar["timestamp"] >= (now - timedelta(weeks=52 * years)).timestamp() * 1000], "source": "Synthetic demo", "synthetic": True, "afterHours": None}
@@ -197,20 +214,44 @@ class MarketData:
             bars = known
         else:
             known_start = listing_floor(symbol, cutoff_day - timedelta(weeks=52 * known_years))
-            past = [] if known_years >= years else self._daily_bars(
-                self._regular_bars(ticker, first, known_start - timedelta(microseconds=1))
-            )
+            window_years = max(years, known_years)
             completed = [bar for bar in known if bar["timestamp"] < midnight]
+            if not known_years:
+                reusable = [
+                    (key, timestamp, raw) for key, timestamp, raw in cached
+                    if keys.index(key) + 1 >= years
+                ]
+                if reusable:
+                    key, timestamp, raw = max(reusable, key=lambda row: row[1])
+                    window_years = keys.index(key) + 1
+                    window_start = listing_floor(symbol, cutoff_day - timedelta(weeks=52 * window_years))
+                    cached_day = datetime.fromtimestamp(timestamp - 16 * 60, NEW_YORK).replace(
+                        hour=0, minute=0, second=0, microsecond=0,
+                    )
+                    completed = self._refresh_completed_history(
+                        ticker, window_start, cutoff_day, json.loads(raw), cached_day,
+                    )
+                else:
+                    completed = self._daily_bars(
+                        self._regular_bars(ticker, first, cutoff_day - timedelta(microseconds=1))
+                    )
+            elif known_years < years:
+                older = self._daily_bars(
+                    self._regular_bars(ticker, first, known_start - timedelta(microseconds=1))
+                )
+                completed = older + completed
             current = [bar for bar in known if bar["timestamp"] >= midnight] if fresh else self._daily_bars(
                 self._regular_bars(ticker, cutoff_day, cutoff, timeframe="1Min")
             )
-            bars = past + completed + current
+            window_start = listing_floor(symbol, cutoff_day - timedelta(weeks=52 * window_years))
+            window_start_ms = int(window_start.timestamp() * 1000)
+            bars = [bar for bar in completed + current if bar["timestamp"] >= window_start_ms]
             with closing(sqlite3.connect(self.cache)) as db, db:
                 db.execute(
                     """INSERT INTO regular_candles VALUES (?, ?, ?)
                     ON CONFLICT(symbol) DO UPDATE SET updated=excluded.updated, bars=excluded.bars
                     WHERE excluded.updated >= regular_candles.updated""",
-                    (f"{symbol}:{max(years, known_years)}y", now_seconds, json.dumps(bars)),
+                    (f"{symbol}:{window_years}y", now_seconds, json.dumps(bars)),
                 )
         bars = [bar for bar in bars if bar["timestamp"] >= first_ms]
         quote = self.quote(symbol, bars=bars) if include_quote else {"afterHours": None}

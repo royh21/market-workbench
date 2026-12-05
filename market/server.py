@@ -48,7 +48,7 @@ class Handler(SimpleHTTPRequestHandler):
 
     def chart_data(self, symbol, query):
         params = settings(query)
-        years = int(query.get("years", ["1"])[-1])
+        years = int(query.get("years", ["3"])[-1])
         if years not in {1, 2, 3}:
             raise ValueError("History must be 1, 2, or 3 years.")
         data = self.server.provider.chart(symbol, years, query.get("quote", ["1"])[-1] != "0")

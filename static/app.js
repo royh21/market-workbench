@@ -29,9 +29,9 @@ function start(library) {
   chart.setPeriod({ span: 1, type: 'day' });
   let active;
   let loadNumber = 0;
-  const chartData = (symbol, parameters, years = 1) => {
+  const chartData = (symbol, parameters) => {
     const query = new URLSearchParams(parameters);
-    query.set('years', years);
+    query.set('years', '3');
     query.set('quote', '0');
     return request(`/api/chart/${symbol}?${query}`);
   };
@@ -39,7 +39,6 @@ function start(library) {
     element('loading-message').textContent = message;
     element('chart-loading').hidden = !message;
     element('chart').setAttribute('aria-busy', String(Boolean(message)));
-    element('more-history').disabled = Boolean(message) || !active || active.years >= 3;
   }
   const drawings = installDrawingController({ chart, getContext: () => active, request, status });
   let updateBar;
@@ -88,7 +87,7 @@ function start(library) {
   async function openChart(symbol, exchangeHint) {
     const sequence = ++loadNumber;
     status('');
-    loading(`Loading ${symbol} · last 52 weeks`);
+    loading(`Loading ${symbol} · full history`);
     try {
       let data;
       if (exchangeHint) {
@@ -116,7 +115,7 @@ function start(library) {
       }
       if (sequence !== loadNumber) return;
       drawings.reset();
-      active = { symbol, bars: data.bars, analysis: data.indicators, years: 1, data };
+      active = { symbol, bars: data.bars, analysis: data.indicators, data };
       if (chart.getSymbol()?.ticker === symbol) chart.resetData();
       else chart.setSymbol({ ticker: symbol, pricePrecision: 2, volumePrecision: 0 });
       element('symbol').textContent = symbol;
@@ -159,30 +158,6 @@ function start(library) {
     drawings.refresh(active, true).catch(error => status(error.message));
   };
 
-  element('more-history').onclick = async () => {
-    const context = active;
-    if (!context || context.years >= 3) return;
-    const sequence = ++loadNumber;
-    const years = context.years + 1;
-    loading(`Loading ${context.symbol} · ${years} years of history`);
-    try {
-      const data = await chartData(context.symbol, indicatorParameters, years);
-      if (sequence !== loadNumber || context !== active) return;
-      context.years = years;
-      context.bars = data.bars;
-      context.analysis = data.indicators;
-      context.data = data;
-      drawings.cancel();
-      chart.resetData();
-      renderTechnical(data.technical);
-      if (data.bars.length) await drawings.refresh(context, true);
-    } catch (error) {
-      if (sequence === loadNumber) status(error.message);
-    } finally {
-      if (sequence === loadNumber) loading('');
-    }
-  };
-
   const indicatorParameters = installIndicators({
     library, chart, container: element('indicators'),
     getAnalysis: () => active?.analysis,
@@ -190,7 +165,7 @@ function start(library) {
     applySettings: async parameters => {
       const context = active;
       if (!context) throw new Error('Open a chart first.');
-      const data = await chartData(context.symbol, parameters, context.years);
+      const data = await chartData(context.symbol, parameters);
       if (active !== context) throw new Error('Apply settings again on the current chart.');
       context.analysis = data.indicators;
       context.bars = data.bars;
@@ -203,9 +178,8 @@ function start(library) {
     const context = active;
     if (!context || document.hidden) return;
     try {
-      const years = context.years;
-      const data = await chartData(context.symbol, indicatorParameters, years);
-      if (active !== context || context.years !== years) return;
+      const data = await chartData(context.symbol, indicatorParameters);
+      if (active !== context) return;
       context.data = data;
       renderTechnical(data.technical);
       if (data.synthetic) updatePrices(data);

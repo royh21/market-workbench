@@ -73,13 +73,14 @@ class ApiTests(unittest.TestCase):
             self.assertGreater(len(data["bars"]), 200)
 
     def test_history_depth_and_technical_snapshot(self):
-        status, initial = self.request("/api/chart/NASDAQ:AAPL?quote=0")
+        status, chart = self.request("/api/chart/NASDAQ:AAPL?quote=0")
         self.assertEqual(status, 200)
-        self.assertLessEqual(len(initial["bars"]), 261)
-        status, expanded = self.request("/api/chart/NASDAQ:AAPL?years=2&quote=0")
+        self.assertGreater(len(chart["bars"]), 700)
+        self.assertIsNotNone(chart["indicators"]["rows"][199]["sma4"])
+        status, shorter = self.request("/api/chart/NASDAQ:AAPL?years=1&quote=0")
         self.assertEqual(status, 200)
-        self.assertGreater(len(expanded["bars"]), len(initial["bars"]))
-        self.assertEqual(initial["technical"], expanded["technical"])
+        self.assertLessEqual(len(shorter["bars"]), 261)
+        self.assertEqual(chart["technical"], shorter["technical"])
         self.assertEqual(self.request("/api/chart/NASDAQ:AAPL?years=4")[0], 400)
         self.assertEqual(self.request("/api/quote/NASDAQ:AAPL"), (200, {"afterHours": None}))
 
@@ -158,6 +159,38 @@ class AnalysisTests(unittest.TestCase):
         self.assertAlmostEqual(sum(bin["volume"] for bin in bins), 1225)
         for key, expected in [("up", 1000), ("down", 200), ("neutral", 25)]:
             self.assertAlmostEqual(sum(bin[key] for bin in bins), expected)
+
+    def test_completed_history_reuses_matching_overlap_and_reloads_on_adjustment(self):
+        start = datetime(2026, 6, 10, tzinfo=NEW_YORK)
+        anchor = datetime(2026, 6, 11, tzinfo=NEW_YORK)
+        cached_day = datetime(2026, 6, 12, tzinfo=NEW_YORK)
+        cutoff_day = datetime(2026, 6, 15, tzinfo=NEW_YORK)
+
+        def bar(day, price):
+            return {"timestamp": int(day.timestamp() * 1000), "open": price, "high": price,
+                    "low": price, "close": price, "volume": 100}
+
+        class FixtureMarket(MarketData):
+            requests = []
+            adjusted = False
+
+            def _regular_bars(self, ticker, first, cutoff, **kwargs):
+                self.requests.append(first)
+                rows = [bar(start, 50), bar(anchor, 55), bar(cached_day, 60)]
+                if self.adjusted:
+                    rows = [bar(start, 25), bar(anchor, 27.5), bar(cached_day, 30)]
+                return [row for row in rows if row["timestamp"] >= first.timestamp() * 1000]
+
+        provider = FixtureMarket(Path("unused"))
+        cached = [bar(start, 50), bar(anchor, 55), bar(cached_day, 56)]
+        result = provider._refresh_completed_history("AAPL", start, cutoff_day, cached, cached_day)
+        self.assertEqual(provider.requests, [anchor])
+        self.assertEqual([row["close"] for row in result], [50, 55, 60])
+        provider.requests.clear()
+        provider.adjusted = True
+        result = provider._refresh_completed_history("AAPL", start, cutoff_day, cached, cached_day)
+        self.assertEqual(provider.requests, [anchor, start])
+        self.assertEqual([row["close"] for row in result], [25, 27.5, 30])
 
     def test_extended_quote_uses_session_calendar_and_last_bar_date(self):
         class FixtureMarket(MarketData):
