@@ -93,7 +93,10 @@ export function installIndicators({ library, chart, container, getAnalysis, appl
           key: `volume${index}`, title: 'Volume: ', type: 'bar', baseValue: 0,
           styles: () => ({ style: 'fill', color: styleOptions[index].color }),
         }))
-        : lines.map(line => ({ key: line, title: `${LINE_LABELS[line]}: `, type: 'line' })),
+        : lines.map((line, index) => ({
+          key: line, title: `${LINE_LABELS[line]}: `, type: 'line',
+          styles: () => ({ style: 'solid', ...styleOptions[index] }),
+        })),
       styles: figureStyles(),
       calc: bars => {
         const rows = new Map(getAnalysis()?.rows.map(row => [row.timestamp, row]));

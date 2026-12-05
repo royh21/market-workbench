@@ -207,7 +207,10 @@ class MarketData:
                 for step in range(4):
                     spread = (daily["high"] - daily["low"]) / 4
                     low = daily["low"] + step * spread
-                    sample.append({"low": low, "high": low + spread, "volume": daily["volume"] / 4})
+                    sample.append({
+                        "low": low, "high": low + spread, "volume": daily["volume"] / 4,
+                        "open": daily["open"], "close": daily["close"],
+                    })
             return {"bins": volume_profile(sample), "notice": "Synthetic demo volume profile."}
         end = cutoff - timedelta(minutes=30)
         if first >= end:
@@ -217,5 +220,5 @@ class MarketData:
             "bins": volume_profile(regular),
             "firstBar": regular[0]["timestamp"] if regular else None,
             "lastBar": regular[-1]["timestamp"] if regular else None,
-            "notice": "Estimated from regular-session 30-minute bars. Volume is spread across each bar's price range.",
+            "notice": "Estimated from regular-session 30-minute bars. Up and down colors follow each bar’s close versus open. Volume is spread across its price range.",
         }

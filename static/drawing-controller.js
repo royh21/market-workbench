@@ -199,7 +199,17 @@ export function installDrawingController({ chart, getContext, request, status })
     };
   });
 
-  document.getElementById('chart').addEventListener('contextmenu', event => event.preventDefault());
+  const plot = document.getElementById('chart');
+  let chartRightClick = -Infinity;
+  document.addEventListener('pointerdown', event => {
+    if (event.button === 2) chartRightClick = plot.contains(event.target) ? event.timeStamp : -Infinity;
+  }, true);
+  document.addEventListener('contextmenu', event => {
+    if (plot.contains(event.target) || event.timeStamp - chartRightClick < 1500) {
+      event.preventDefault();
+      chartRightClick = -Infinity;
+    }
+  }, true);
   document.addEventListener('keydown', event => {
     if (event.defaultPrevented || event.isComposing || isEditing(event.target) || dialog.open) return;
     const context = getContext();

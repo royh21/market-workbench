@@ -28,6 +28,7 @@ Use a qualified symbol such as `NASDAQ:AAPL` or `NYSE:IBM`. Each drawing point h
 |---|---|---|
 | GET | `/api/symbol/AAPL` | Resolve a ticker to its listing exchange |
 | GET | `/api/fundamentals/NASDAQ:AAPL` | Read market capitalization |
+| GET | `/api/chart/AAPL?exchange=NASDAQ` | Resolve an unqualified ticker and load its chart |
 | GET | `/api/chart/NASDAQ:AAPL` | Read daily OHLCV, indicator values, and extended-hours data |
 | GET | `/api/profile/NASDAQ:AAPL?anchor=<epoch-ms>` | Read estimated anchored volume bins |
 | GET | `/api/drawings/NASDAQ:AAPL` | List saved annotations |

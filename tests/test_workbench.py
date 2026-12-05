@@ -65,6 +65,13 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(len(data["bins"]), 24)
 
+    def test_unqualified_chart_resolves_across_exchanges(self):
+        for ticker, hint, expected in [("IBM", "NASDAQ", "NYSE:IBM"), ("NVDA", "NYSE", "NASDAQ:NVDA")]:
+            status, data = self.request(f"/api/chart/{ticker}?exchange={hint}")
+            self.assertEqual(status, 200)
+            self.assertEqual(data["symbol"], expected)
+            self.assertGreater(len(data["bars"]), 200)
+
     def test_demo_ticker_lookup_and_market_cap(self):
         self.assertEqual(self.request("/api/symbol/IBM?exchange=NASDAQ"), (200, {"symbol": "NYSE:IBM"}))
         self.assertEqual(self.request("/api/symbol/AAPL?exchange=NYSE"), (200, {"symbol": "NASDAQ:AAPL"}))
@@ -124,11 +131,13 @@ class AnalysisTests(unittest.TestCase):
 
     def test_profile_conserves_volume(self):
         bins = volume_profile([
-            {"low": 5, "high": 45, "volume": 1000},
-            {"low": 9, "high": 13, "volume": 200},
+            {"low": 5, "high": 45, "volume": 1000, "open": 5, "close": 45},
+            {"low": 9, "high": 13, "volume": 200, "open": 13, "close": 9},
             {"low": 10, "high": 10, "volume": 25},
         ])
         self.assertAlmostEqual(sum(bin["volume"] for bin in bins), 1225)
+        for key, expected in [("up", 1000), ("down", 200), ("neutral", 25)]:
+            self.assertAlmostEqual(sum(bin[key] for bin in bins), expected)
 
     def test_extended_quote_uses_session_calendar_and_last_bar_date(self):
         class FixtureMarket(MarketData):

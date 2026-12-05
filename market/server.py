@@ -29,6 +29,11 @@ class Handler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(content)
 
+    def end_headers(self):
+        if not self.path.startswith("/api/"):
+            self.send_header("Cache-Control", "no-cache")
+        super().end_headers()
+
     def do_GET(self):
         if self.path.startswith("/api/"):
             self.api()
@@ -50,6 +55,25 @@ class Handler(SimpleHTTPRequestHandler):
             self.respond(403, {"error": "Cross-origin requests are disabled."})
             return
         url = urlsplit(self.path)
+        unqualified = re.fullmatch(r"/api/chart/([A-Z][A-Z0-9.-]{0,9})", url.path)
+        if unqualified and self.command == "GET":
+            try:
+                query = parse_qs(url.query)
+                fallback = query.get("exchange", ["NASDAQ"])[-1]
+                if fallback not in {"NYSE", "NASDAQ"}:
+                    raise ValueError("Unknown exchange.")
+                params = settings(query)
+                symbol = self.server.provider.resolve_symbol(unqualified[1], fallback)
+                data = self.server.provider.chart(symbol)
+                data.update(symbol=symbol, indicators=calculate(data["bars"], params))
+                self.respond(200, data)
+            except HTTPError as error:
+                self.respond(404 if error.code == 404 else 503, {"error": f"Could not load {unqualified[1]}."})
+            except (ValueError, OverflowError) as error:
+                self.respond(400, {"error": str(error)})
+            except (RuntimeError, OSError) as error:
+                self.respond(503, {"error": str(error)})
+            return
         lookup = re.fullmatch(r"/api/symbol/([A-Z][A-Z0-9.-]{0,9})", url.path)
         match = ROUTE.fullmatch(url.path)
         if lookup and self.command == "GET":

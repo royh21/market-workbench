@@ -17,7 +17,7 @@ async function request(path, method = 'GET', data) {
     throw new Error('The local server returned an unexpected response. Restart it and try again.');
   }
   const result = await response.json();
-  if (!response.ok) throw new Error(result.error);
+  if (!response.ok) throw Object.assign(new Error(result.error), { status: response.status });
   return result;
 }
 
@@ -28,7 +28,6 @@ function start(library) {
   chart.setPeriod({ span: 1, type: 'day' });
   let active;
   let loadNumber = 0;
-  let lookupNumber = 0;
   const chartData = (symbol, parameters) => request(`/api/chart/${symbol}?${parameters}`);
   const drawings = installDrawingController({ chart, getContext: () => active, request, status });
   let updateBar;
@@ -64,11 +63,34 @@ function start(library) {
     element('source').textContent = data.source;
   }
 
-  async function openChart(symbol) {
+  async function openChart(symbol, exchangeHint) {
     const sequence = ++loadNumber;
     status(`Loading ${symbol}…`);
     try {
-      const data = await chartData(symbol, indicatorParameters);
+      let data;
+      if (exchangeHint) {
+        const parameters = new URLSearchParams(indicatorParameters);
+        parameters.set('exchange', exchangeHint);
+        try {
+          data = await chartData(symbol, parameters);
+          symbol = data.symbol;
+        } catch (error) {
+          // Compatibility with a server started before the unqualified chart route was added.
+          if (error.status !== 404 || error.message !== 'Unknown endpoint.') throw error;
+          for (const exchange of [exchangeHint, exchangeHint === 'NYSE' ? 'NASDAQ' : 'NYSE']) {
+            try {
+              data = await chartData(`${exchange}:${symbol}`, indicatorParameters);
+              symbol = `${exchange}:${symbol}`;
+              break;
+            } catch (fallbackError) {
+              if (![400, 404].includes(fallbackError.status)) throw fallbackError;
+            }
+          }
+          if (!data) throw error;
+        }
+      } else {
+        data = await chartData(symbol, indicatorParameters);
+      }
       if (sequence !== loadNumber) return;
       drawings.reset();
       active = { symbol, bars: data.bars, analysis: data.indicators };
@@ -84,12 +106,14 @@ function start(library) {
       marketCap.title = '';
       request(`/api/fundamentals/${symbol}`).then(data => {
         if (active !== context) return;
-        marketCap.textContent = data.marketCap == null ? '—' : new Intl.NumberFormat('en-US', {
+        marketCap.textContent = data.marketCap == null ? (data.note ?? 'No market cap reported') : new Intl.NumberFormat('en-US', {
           style: 'currency', currency: data.currency, notation: 'compact', maximumFractionDigits: 2,
         }).format(data.marketCap) + (data.synthetic ? ' (demo)' : '');
         marketCap.title = data.note ?? '';
-      }).catch(() => {
-        if (active === context) marketCap.textContent = 'Unavailable';
+      }).catch(error => {
+        if (active === context) marketCap.textContent = error.status === 404
+          ? 'Restart the local server to enable market cap'
+          : 'Market cap request failed';
       });
       updatePrices(data);
       await drawings.refresh(active, true);
@@ -105,17 +129,7 @@ function start(library) {
       if (element('indicator-menu').open) element('indicator-menu').open = false;
       else drawings.escape();
     },
-    openTyped: async (ticker, exchange) => {
-      const lookup = ++lookupNumber;
-      ++loadNumber;
-      status(`Looking up ${ticker}…`);
-      try {
-        const result = await request(`/api/symbol/${ticker}?exchange=${exchange}`);
-        if (lookup === lookupNumber) await openChart(result.symbol);
-      } catch (error) {
-        if (lookup === lookupNumber) status(error.message);
-      }
-    },
+    openTyped: openChart,
   });
   document.addEventListener('pointerdown', event => {
     const menu = element('indicator-menu');

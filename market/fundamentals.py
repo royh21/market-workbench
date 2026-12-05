@@ -4,6 +4,7 @@ import math
 import os
 from functools import lru_cache
 from time import time
+from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
@@ -29,9 +30,15 @@ def market_cap(symbol, demo=False):
     try:
         profile = _profile(symbol.split(":")[1], int(time() // 3600))
         millions = profile.get("marketCapitalization")
-        currency = profile.get("currency", "USD")
+        currency = profile.get("currency") or "USD"
         if isinstance(millions, (int, float)) and 0 < millions and math.isfinite(millions):
             return {"marketCap": millions * 1_000_000, "currency": currency, "note": "Source: Finnhub"}
+    except HTTPError as error:
+        if error.code in {401, 403}:
+            return {"marketCap": None, "note": "Finnhub rejected the API key or access to company profiles."}
+        if error.code == 429:
+            return {"marketCap": None, "note": "Finnhub rate limit reached."}
+        return {"marketCap": None, "note": "Market cap provider unavailable."}
     except (OSError, ValueError):
         return {"marketCap": None, "note": "Market cap provider unavailable."}
     return {"marketCap": None, "note": "No market cap available for this ticker."}
