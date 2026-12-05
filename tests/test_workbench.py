@@ -13,6 +13,7 @@ from market.profile import volume_profile
 from market.provider import MarketData, NEW_YORK, demo, listing_floor
 from market.server import Handler
 from market.storage import DrawingStore
+from market.workspace import Workspace
 
 
 class InMemoryConnection:
@@ -37,6 +38,7 @@ class ApiTests(unittest.TestCase):
         self.server = SimpleNamespace(
             server_port=8765,
             accounts=Accounts(self.root / "accounts.sqlite"),
+            workspace=Workspace(self.root / "workspace.sqlite"),
             stores={1: DrawingStore(self.root / "drawings.json")},
             store_lock=Lock(),
             account_drawings=self.root / "drawings",
@@ -63,6 +65,46 @@ class ApiTests(unittest.TestCase):
         head, _, data = connection.outbound.partition(b"\r\n\r\n")
         self.response_headers = head.decode()
         return int(head.split()[1]), json.loads(data)
+
+    def test_weekly_chart_and_visit_alert(self):
+        chart_path = "/api/chart/NASDAQ:AAPL?quote=0"
+        stock_path = "/api/stock/NASDAQ:AAPL"
+        _, daily = self.request(chart_path)
+        self.assertEqual(daily["companyName"], "Apple Inc.")
+        target = daily["bars"][-1]["close"]
+        self.assertEqual(self.request(stock_path, "POST", {
+            "action": "alert", "direction": "above", "target": target,
+        })[0], 200)
+        _, week = self.request(chart_path + "&interval=week")
+        self.assertGreater(len(daily["bars"]) / len(week["bars"]), 4)
+        self.assertEqual(daily["priceBars"], week["priceBars"])
+        self.assertEqual(week["bars"][-1]["close"], target)
+        self.assertEqual(sum(x["volume"] for x in daily["bars"]), sum(x["volume"] for x in week["bars"]))
+        self.assertNotIn("triggeredAt", self.request(stock_path)[1]["alert"])
+        _, visit = self.request(chart_path + "&interval=week&visit=1")
+        self.assertEqual(visit["stock"]["alert"]["triggeredPrice"], target)
+        self.assertEqual(visit["stock"]["alert"], self.request(stock_path)[1]["alert"])
+
+    def test_account_watchlists_holdings_and_note_modes(self):
+        path = "/api/stock/NASDAQ:AAPL"
+        self.assertEqual(self.request(path, "POST", {"action": "units", "units": 2.5})[1]["units"], 2.5)
+        for text, mode in [("first", "append"), ("second", "append"), ("replacement", "replace")]:
+            code, stock = self.request(path, "POST", {"action": "note", "text": text, "mode": mode})
+            self.assertEqual(code, 200)
+        self.assertEqual([note["text"] for note in stock["notes"]], ["first", "replacement"])
+        self.assertTrue(all(note["writtenAt"] for note in stock["notes"]))
+        code, lists = self.request("/api/watchlists", "POST", {"action": "create", "name": "Research"})
+        self.assertEqual(code, 200)
+        item_id = lists[0]["id"]
+        self.assertEqual(self.request("/api/watchlists", "POST", {
+            "action": "add", "id": item_id, "symbol": "NASDAQ:AAPL",
+        })[1][0]["symbols"], ["NASDAQ:AAPL"])
+        guest, _ = self.server.accounts.authenticate("guest@example.com", "password guest", register=True)
+        self.assertEqual(self.request(path, cookie=guest)[1], {})
+        self.assertEqual(self.request("/api/watchlists", cookie=guest)[1], [])
+        self.assertEqual(self.request("/api/watchlists", "POST", {
+            "action": "remove", "id": item_id, "symbol": "NASDAQ:AAPL",
+        })[1][0]["symbols"], [])
 
     def test_shared_instance_requires_invitation(self):
         self.server.signup_code = "private-code"

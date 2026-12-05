@@ -60,7 +60,7 @@ export function registerDrawings(library, chart) {
         return [
           { type: 'line', attrs: { coordinates: [{ x: left, y }, { x: right, y }] }, styles: { ...overlay.styles?.line, color } },
           { type: 'text', attrs: { x: label, y, align: 'right', baseline: 'middle', text: `${(level * 100).toFixed(1)}% · ${price.toFixed(2)}` },
-            styles: { ...overlay.styles?.text, color } },
+            styles: { ...overlay.styles?.text, color, weight: 'bold' } },
         ];
       });
     },

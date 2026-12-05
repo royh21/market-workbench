@@ -12,6 +12,8 @@ from urllib.parse import parse_qs, urlsplit
 from .accounts import Accounts, COOKIE, SESSION_SECONDS, session_token
 from .fundamentals import company_stats
 from .indicators import calculate, settings, technical_summary
+from .intervals import weekly_bars
+from .workspace import Workspace
 from .provider import MarketData
 from .storage import DrawingStore
 
@@ -71,14 +73,26 @@ class Handler(SimpleHTTPRequestHandler):
     do_PUT = do_POST
     do_DELETE = do_POST
 
-    def chart_data(self, symbol, query):
+    def chart_data(self, symbol, query, account):
         params = settings(query)
         years = int(query.get("years", ["4"])[-1])
         if not 1 <= years <= 12:
             raise ValueError("History must be between 1 and 12 years.")
         data = self.server.provider.chart(symbol, years, query.get("quote", ["1"])[-1] != "0")
-        data.update(symbol=symbol, indicators=calculate(data["bars"], params),
-                    technical=technical_summary(data["bars"]))
+        interval = query.get("interval", ["day"])[-1]
+        if interval not in {"week", "day"}:
+            raise ValueError("Interval must be day or week.")
+        daily = data["bars"]
+        price_bars = daily[-2:]
+        if interval == "week":
+            data["bars"] = weekly_bars(daily)
+        data.update(symbol=symbol, interval=interval, priceBars=price_bars,
+                    indicators=calculate(data["bars"], params), technical=technical_summary(daily))
+        if query.get("visit", ["0"])[-1] == "1":
+            data["stock"] = self.server.workspace.stock(
+                account, symbol, price_bars[-1]["close"] if price_bars else None,
+            )
+        data["companyName"] = self.server.provider.company_name(symbol)
         return data
 
     def account_api(self, path, token, secure=False):
@@ -122,6 +136,39 @@ class Handler(SimpleHTTPRequestHandler):
         except ValueError as error:
             self.respond(400, {"error": str(error)})
 
+    def workspace_api(self, path, account):
+        stock = re.fullmatch(r"/api/stock/((?:NYSE|NASDAQ):[A-Z][A-Z0-9.-]{0,9})", path)
+        if not stock and path != "/api/watchlists":
+            return False
+        workspace = self.server.workspace
+        try:
+            if self.command == "GET":
+                data = workspace.stock(account, stock[1]) if stock else workspace.lists(account)
+            elif self.command == "POST":
+                size = int(self.headers.get("Content-Length", 0))
+                if self.headers.get_content_type() != "application/json" or not 0 < size <= 40000:
+                    raise ValueError("Expected a JSON workspace update.")
+                payload = json.loads(self.rfile.read(size))
+                if not isinstance(payload, dict):
+                    raise ValueError("Expected an object.")
+                if stock:
+                    data = workspace.change_stock(account, stock[1], payload)
+                else:
+                    if payload.get("action") in ("add", "remove"):
+                        symbol = payload.get("symbol")
+                        if not isinstance(symbol, str) or not re.fullmatch(
+                            r"(?:NYSE|NASDAQ):[A-Z][A-Z0-9.-]{0,9}", symbol,
+                        ):
+                            raise ValueError("Invalid watchlist symbol.")
+                    data = workspace.change_lists(account, payload)
+            else:
+                self.respond(405, {"error": "Unsupported workspace request."})
+                return True
+            self.respond(200, data)
+        except (ValueError, OverflowError) as error:
+            self.respond(400, {"error": str(error)})
+        return True
+
     def api(self):
         expected_origin = self.request_origin()
         if expected_origin is None:
@@ -140,6 +187,8 @@ class Handler(SimpleHTTPRequestHandler):
         if not user:
             self.respond(401, {"error": "Sign in to continue."})
             return
+        if self.workspace_api(url.path, user[0]):
+            return
         unqualified = re.fullmatch(r"/api/chart/([A-Z][A-Z0-9.-]{0,9})", url.path)
         if unqualified and self.command == "GET":
             try:
@@ -148,7 +197,7 @@ class Handler(SimpleHTTPRequestHandler):
                 if fallback not in {"NYSE", "NASDAQ"}:
                     raise ValueError("Unknown exchange.")
                 symbol = self.server.provider.resolve_symbol(unqualified[1], fallback)
-                self.respond(200, self.chart_data(symbol, query))
+                self.respond(200, self.chart_data(symbol, query, user[0]))
             except HTTPError as error:
                 self.respond(404 if error.code == 404 else 503, {"error": f"Could not load {unqualified[1]}."})
             except (ValueError, OverflowError) as error:
@@ -193,7 +242,7 @@ class Handler(SimpleHTTPRequestHandler):
             if self.command == "GET" and not drawing_id:
                 query = parse_qs(url.query)
                 if resource == "chart":
-                    data = self.chart_data(symbol, query)
+                    data = self.chart_data(symbol, query, user[0])
                 elif resource == "fundamentals":
                     data = company_stats(symbol, demo=self.server.provider.demo_mode)
                 elif resource == "quote":
@@ -264,6 +313,7 @@ def main():
         ).expanduser()
         account_mode = "demo" if args.demo else "market"
         server.accounts = Accounts(data / f"{account_mode}-accounts.sqlite")
+        server.workspace = Workspace(data / f"{account_mode}-workspace.sqlite")
         server.account_drawings = data / account_mode / "drawings"
         server.stores = {1: DrawingStore(drawings)}
         server.store_lock = Lock()

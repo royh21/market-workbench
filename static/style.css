@@ -101,3 +101,15 @@ li { display: flex; align-items: center; justify-content: space-between; gap: .5
 #history-loading progress { width: 100%; height: .55rem; accent-color: #83e2d8; }
 
 #account-invite[hidden] { display: none; }
+.workspace-panel { border-block-start: 1px solid #46616b; padding: .4rem 0; }
+.workspace-panel form { display: grid; gap: .35rem; margin: .5rem 0; }
+.workspace-panel label { display: grid; gap: .25rem; }
+.workspace-panel input, .workspace-panel select, .workspace-panel textarea { width: 100%; min-width: 0; text-transform: none; }
+.workspace-panel textarea { font: inherit; background: #20333c; color: inherit; border: 1px solid #46616b; border-radius: .35rem; }
+.workspace-actions { display: flex; gap: .35rem; align-items: center; }
+.workspace-actions button { flex-shrink: 0; }
+#stock-notes { padding: 0; list-style: none; max-height: 12rem; overflow: auto; }
+#stock-notes li { display: block; padding: .35rem; border-bottom: 1px solid #46616b; }
+#stock-notes time { color: #b5c5ce; font-size: .78rem; }
+#stock-notes p { margin: .2rem 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.alert-triggered { color: #facc66; font-weight: bold; }

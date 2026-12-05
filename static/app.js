@@ -1,3 +1,4 @@
+import { installWorkspace } from './stock-workspace.js';
 import { enableTimeAxisWheel } from './chart-navigation.js';
 import { renderFundamentals, renderTechnical } from './stock-stats.js';
 import { registerDrawings } from './drawings.js';
@@ -32,10 +33,12 @@ function start(library) {
   chart.setPeriod({ span: 1, type: 'day' });
   let active;
   let loadNumber = 0;
-  const chartData = (symbol, parameters, years = 4) => {
+  const chartData = (symbol, parameters, years = 4, interval = 'day', visit = false) => {
     const query = new URLSearchParams(parameters);
     query.set('years', years);
     query.set('quote', '0');
+    query.set('interval', interval);
+    if (visit) query.set('visit', '1');
     return request(`/api/chart/${symbol}?${query}`);
   };
   function loading(message) {
@@ -52,8 +55,9 @@ function start(library) {
   });
 
   function updatePrices(data) {
-    const current = data.bars.at(-1);
-    const previous = data.bars.at(-2);
+    const prices = data.priceBars ?? data.bars;
+    const current = prices.at(-1);
+    const previous = prices.at(-2);
     const quoteTime = timestamp => new Date(timestamp).toLocaleString('en-US', {
       timeZone: 'America/New_York', month: 'short', day: 'numeric',
       hour: 'numeric', minute: '2-digit',
@@ -87,7 +91,8 @@ function start(library) {
     }
   }
 
-  async function openChart(symbol, exchangeHint) {
+  async function openChart(symbol, exchangeHint, visit = true) {
+    const interval = element('interval').value;
     const sequence = ++loadNumber;
     status('');
     element('history-loading').hidden = true;
@@ -98,14 +103,14 @@ function start(library) {
         const parameters = new URLSearchParams(indicatorParameters);
         parameters.set('exchange', exchangeHint);
         try {
-          data = await chartData(symbol, parameters);
+          data = await chartData(symbol, parameters, 4, interval, visit);
           symbol = data.symbol;
         } catch (error) {
           // Compatibility with a server started before the unqualified chart route was added.
           if (error.status !== 404 || error.message !== 'Unknown endpoint.') throw error;
           for (const exchange of [exchangeHint, exchangeHint === 'NYSE' ? 'NASDAQ' : 'NYSE']) {
             try {
-              data = await chartData(`${exchange}:${symbol}`, indicatorParameters);
+              data = await chartData(`${exchange}:${symbol}`, indicatorParameters, 4, interval, visit);
               symbol = `${exchange}:${symbol}`;
               break;
             } catch (fallbackError) {
@@ -115,14 +120,21 @@ function start(library) {
           if (!data) throw error;
         }
       } else {
-        data = await chartData(symbol, indicatorParameters);
+        data = await chartData(symbol, indicatorParameters, 4, interval, visit);
       }
       if (sequence !== loadNumber) return;
       drawings.reset();
-      active = { symbol, bars: data.bars, analysis: data.indicators, data, years: 4 };
-      if (chart.getSymbol()?.ticker === symbol) chart.resetData();
-      else chart.setSymbol({ ticker: symbol, pricePrecision: 2, volumePrecision: 0 });
-      element('symbol').textContent = symbol;
+      const previousInterval = active?.interval ?? 'day';
+      active = { symbol, bars: data.bars, analysis: data.indicators, data, years: 4, interval };
+      if (previousInterval !== interval) chart.setPeriod({ span: 1, type: interval });
+      if (chart.getSymbol()?.ticker === symbol) {
+        if (previousInterval === interval) chart.resetData();
+      } else {
+        chart.setSymbol({ ticker: symbol, pricePrecision: 2, volumePrecision: 0 });
+      }
+      element('symbol').textContent = data.companyName ? `${data.companyName} · ${symbol}` : symbol;
+      if (visit) workspace.showStock(symbol, data.stock);
+
       const [exchange, ticker] = symbol.split(':');
       element('exchange').value = exchange;
       element('ticker').value = ticker;
@@ -138,14 +150,21 @@ function start(library) {
       if (!data.synthetic) updateQuote(context);
       loading('');
       await drawings.refresh(active, true);
-      if (sequence === loadNumber) status(data.bars.length ? '' : 'No daily bars returned.');
+      if (sequence === loadNumber) status(data.bars.length ? '' : 'No candles returned.');
     } catch (error) {
-      if (sequence === loadNumber) status(error.message);
+      if (sequence === loadNumber) {
+        status(error.message);
+        if (active) element('interval').value = active.interval;
+      }
     } finally {
       if (sequence === loadNumber) loading('');
     }
   }
 
+  const workspace = installWorkspace({ request, openChart });
+  element('interval').onchange = () => {
+    if (active) openChart(active.symbol, undefined, false);
+  };
   installTickerKeys({
     input: element('ticker'), exchange: element('exchange'), form: element('ticker-form'),
     onEscape: () => {
@@ -173,7 +192,7 @@ function start(library) {
     const sequence = loadNumber;
     const years = Math.min(12, context.years + 2);
     try {
-      const data = await chartData(context.symbol, indicatorParameters, years);
+      const data = await chartData(context.symbol, indicatorParameters, years, context.interval);
       if (active !== context || sequence !== loadNumber) return;
       if (!data.bars.length || data.bars[0].timestamp >= context.bars[0]?.timestamp) {
         context.historyExhausted = true;
@@ -210,7 +229,7 @@ function start(library) {
       const context = active;
       if (!context) throw new Error('Open a chart first.');
       const years = context.years;
-      const data = await chartData(context.symbol, parameters, years);
+      const data = await chartData(context.symbol, parameters, years, context.interval);
       if (active !== context || context.years !== years) throw new Error('Apply settings again on the current chart.');
       context.analysis = data.indicators;
       context.bars = data.bars;
@@ -225,7 +244,7 @@ function start(library) {
     if (!context || document.hidden) return;
     try {
       const years = context.years;
-      const data = await chartData(context.symbol, indicatorParameters, years);
+      const data = await chartData(context.symbol, indicatorParameters, years, context.interval);
       if (active !== context || context.years !== years || context.extending) return;
       context.data = data;
       renderTechnical(data.technical);

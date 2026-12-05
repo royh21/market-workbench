@@ -62,6 +62,24 @@ function drawCloud({ ctx, xAxis, yAxis, visibleRange }, data, styles) {
   return false;
 }
 
+function drawStochasticLevels({ ctx, yAxis, bounding }) {
+  if (!yAxis?.convertToPixel || !bounding) return false;
+  ctx.save();
+  ctx.strokeStyle = '#b5c5ce';
+  ctx.lineWidth = 1;
+  ctx.lineCap = 'round';
+  ctx.setLineDash([1, 4]);
+  for (const level of [20, 80]) {
+    const y = yAxis.convertToPixel(level);
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(bounding.width, y);
+    ctx.stroke();
+  }
+  ctx.restore();
+  return false;
+}
+
 export function installIndicators({ library, chart, container, getAnalysis, applySettings, showError }) {
   const parameters = new URLSearchParams();
   const inputs = [];
@@ -106,6 +124,7 @@ export function installIndicators({ library, chart, container, getAnalysis, appl
           return { [`volume${direction}`]: candle.volume };
         });
       },
+      ...(key === 'stochastic' ? { draw: drawStochasticLevels } : {}),
       ...(key === 'ichimoku' ? { draw: params => drawCloud(params, getAnalysis(), styleOptions) } : {}),
     });
 

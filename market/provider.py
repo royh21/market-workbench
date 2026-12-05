@@ -81,6 +81,13 @@ class MarketData:
             raise ValueError(f"{ticker} is outside NYSE and Nasdaq coverage.")
         return f"{exchange}:{asset['symbol']}"
 
+    def company_name(self, symbol):
+        ticker = symbol.split(":")[1]
+        if self.demo_mode:
+            return {"AAPL": "Apple Inc.", "ADSK": "Autodesk, Inc.", "MSFT": "Microsoft Corporation",
+                    "IBM": "International Business Machines", "NVDA": "NVIDIA Corporation"}.get(ticker)
+        return self._asset(ticker).get("name")
+
     def _ticker(self, symbol):
         exchange, ticker = symbol.split(":")
         asset = self._asset(ticker)

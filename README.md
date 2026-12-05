@@ -26,6 +26,12 @@ Charts start with four years and fetch older candles in two-year increments near
 
 Install the optional Yahoo Finance dependency with `python3 -m pip install -r requirements.txt` in the app's Python environment. It supplies the fundamentals, including the latest annual liabilities and equity. `FINNHUB_API_KEY` can be added to `.env` for an optional fallback when Yahoo Finance has no market-cap value. Alpaca supplies candles and the technical snapshot independently.
 
+## Personal stock workspace
+
+Use **Daily** or **Weekly** above the chart. Weekly candles aggregate regular-session daily OHLCV. Indicators follow the selected interval, while the sidebar's price move and technical snapshot use daily data. Ctrl+Z undoes drawing edits for the current ticker even after switching intervals.
+
+Use **My stock** for fractional units, timestamped notes, and one price alert per ticker. Replacing a note replaces only the latest entry. Alerts test the latest available regular-session price when the stock is opened and remember the first match. **Watchlists** stores named lists in your account. Holdings, notes, alerts and watchlists are separate for each account and mode.
+
 ## Share a temporary real-data link
 
 Install [cloudflared](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/downloads/) on the same computer as Workbench. From the repository root, run:

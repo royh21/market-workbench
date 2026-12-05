@@ -32,9 +32,10 @@
     <div id="account-controls"><span id="account-email"></span> <button id="logout" type="button">Sign out</button></div>
   </header>
   <main>
-    <section aria-label="Daily candlestick chart">
+    <section aria-label="Candlestick chart">
       <p id="demo-notice" hidden role="status">Demo data · Prices, volume, and market cap are simulated.</p>
       <div id="tools">
+        <label>Interval <select id="interval"><option value="day">Daily</option><option value="week">Weekly</option></select></label>
         <button id="undo">Undo</button>
         <details id="indicator-menu"><summary>Indicators</summary><div id="indicators"></div></details>
       </div>
@@ -73,6 +74,42 @@
     </section>
     <aside>
       <h2 id="symbol"></h2>
+      <details class="workspace-panel" open>
+        <summary>Watchlists</summary>
+        <form id="create-watchlist">
+          <input name="name" placeholder="New watchlist" aria-label="New watchlist name" maxlength="60" required>
+          <button>Create</button>
+        </form>
+        <div class="workspace-actions">
+          <select id="watchlists" aria-label="Watchlist"></select>
+          <button id="watchlist-add" type="button">Add ticker</button>
+        </div>
+        <ul id="watchlist-items"></ul>
+        <button id="watchlist-delete" type="button">Delete watchlist</button>
+        <p id="watchlist-status" role="status"></p>
+      </details>
+      <details id="stock-workspace" class="workspace-panel" open hidden>
+        <summary>My stock</summary>
+        <form id="holding-form">
+          <label>Units held <input name="units" type="number" min="0" max="1000000000000" step="any" required></label>
+          <button>Save units</button>
+        </form>
+        <form id="note-form">
+          <label>Stock note <textarea name="text" rows="3" maxlength="8000" required></textarea></label>
+          <div class="workspace-actions">
+            <select name="mode" aria-label="Note mode"><option value="append">Keep previous notes</option><option value="replace">Replace latest note</option></select>
+            <button>Save note</button>
+          </div>
+        </form>
+        <ol id="stock-notes"></ol>
+        <form id="alert-form">
+          <label>Alert when price is <select name="direction"><option value="above">At or above</option><option value="below">At or below</option></select></label>
+          <label>Target in USD <input name="target" type="number" min="0.000001" max="1000000000000" step="any" required></label>
+          <div class="workspace-actions"><button>Set alert</button><button id="alert-clear" type="button">Clear alert</button></div>
+        </form>
+        <p id="alert-result" role="status"></p>
+        <p id="stock-workspace-status" role="status"></p>
+      </details>
       <dl>
         <dt>Regular session</dt><dd id="regular">—</dd>
         <dt>After hours</dt><dd id="extended">—</dd>

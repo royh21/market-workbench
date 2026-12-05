@@ -13,7 +13,8 @@ export function installDrawingController({ chart, getContext, request, status })
   let draft;
   let selected;
   let clipboard;
-  let history = [];
+  const history = new Map();
+  let deferredUndo;
   let drawings = [];
   let requestNumber = 0;
   let renderNumber = 0;
@@ -40,7 +41,6 @@ export function installDrawingController({ chart, getContext, request, status })
     list.replaceChildren();
     selected = undefined;
     drawings = [];
-    history = [];
     dragging = false;
     if (dialog.open) dialog.close();
   }
@@ -50,14 +50,24 @@ export function installDrawingController({ chart, getContext, request, status })
     pending = true;
     try {
       const inverse = await action();
-      if (getContext() !== context) return;
-      if (inverse) history.push(inverse);
-      await refresh(context, true);
+      if (inverse) {
+        const stack = history.get(context.symbol) ?? [];
+        stack.push(inverse);
+        history.set(context.symbol, stack);
+      }
+      const current = getContext();
+      if (current?.symbol === context.symbol) await refresh(current, true);
     } catch (error) {
       status(error.message);
       if (getContext() === context) await refresh(context, true).catch(() => {});
     } finally {
       pending = false;
+      if (deferredUndo === getContext()?.symbol && deferredUndo) {
+        deferredUndo = undefined;
+        queueMicrotask(undo);
+      } else {
+        deferredUndo = undefined;
+      }
     }
   }
 
@@ -90,11 +100,17 @@ export function installDrawingController({ chart, getContext, request, status })
       crosshair();
       return;
     }
-    const inverse = history.at(-1);
+    if (!context) return;
+    if (pending) {
+      deferredUndo = context.symbol;
+      return;
+    }
+    const stack = history.get(context.symbol);
+    const inverse = stack?.at(-1);
     if (!inverse) return;
     return mutate(context, async () => {
       await inverse();
-      if (getContext() === context) history.pop();
+      stack.pop();
     });
   }
 
@@ -117,12 +133,20 @@ export function installDrawingController({ chart, getContext, request, status })
   document.getElementById('cancel-style').onclick = () => dialog.close();
   document.getElementById('undo').onclick = undo;
 
-  function addDrawing(context, drawing, render) {
+  function weekKey(timestamp) {
+    const day = Math.floor(timestamp / 86400000);
+    return day - ((day + 3) % 7);
+  }
+
+  function addDrawing(context, drawing, render, weeks) {
+    const points = weeks ? drawing.points.map(point => ({
+      ...point, timestamp: weeks.get(weekKey(point.timestamp)) ?? point.timestamp,
+    })) : drawing.points;
     const id = drawing.id;
     const choose = () => { select(id); return false; };
     const openEditor = () => { dragging = false; edit(context, drawing); return true; };
     chart.createOverlay({
-      id, points: drawing.points, name: overlayName(drawing.name),
+      id, points, name: overlayName(drawing.name),
       groupId, paneId: 'candle_pane', styles: drawingAppearance(drawing),
       onClick: choose,
       onSelected: choose,
@@ -130,7 +154,11 @@ export function installDrawingController({ chart, getContext, request, status })
       onPressedMoveStart: () => { dragging = true; select(id); },
       onPressedMoveEnd: ({ overlay }) => {
         dragging = false;
-        update(context, drawing, { ...drawing, points: drawingPoints(overlay, context.bars) });
+        const moved = drawingPoints(overlay, context.bars);
+        if (weeks) moved.forEach((point, index) => {
+          if (point.timestamp === points[index]?.timestamp) point.timestamp = drawing.points[index].timestamp;
+        });
+        update(context, drawing, { ...drawing, points: moved });
       },
     });
     const item = document.createElement('li');
@@ -170,7 +198,9 @@ export function installDrawingController({ chart, getContext, request, status })
     const restoreSelection = selected;
     chart.removeOverlay({ groupId });
     list.replaceChildren();
-    drawings.forEach(drawing => addDrawing(context, drawing, render));
+    const weeks = context.interval === 'week'
+      ? new Map(context.bars.map(bar => [weekKey(bar.timestamp), bar.timestamp])) : null;
+    drawings.forEach(drawing => addDrawing(context, drawing, render, weeks));
     select(drawings.some(drawing => drawing.id === restoreSelection) ? restoreSelection : undefined);
   }
 
@@ -211,15 +241,19 @@ export function installDrawingController({ chart, getContext, request, status })
     }
   }, true);
   document.addEventListener('keydown', event => {
+    if (event.isComposing || isEditing(event.target) || dialog.open ||
+        !(event.ctrlKey || event.metaKey) || event.shiftKey || event.key.toLowerCase() !== 'z') return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (!event.repeat) undo();
+  }, true);
+  document.addEventListener('keydown', event => {
     if (event.defaultPrevented || event.isComposing || isEditing(event.target) || dialog.open) return;
     const context = getContext();
     const drawing = drawings.find(item => item.id === selected);
     const command = event.ctrlKey || event.metaKey;
     const key = event.key.toLowerCase();
-    if (command && key === 'z' && !event.shiftKey) {
-      event.preventDefault();
-      undo();
-    } else if (!command && event.key === 'Delete' && drawing) {
+    if (!command && event.key === 'Delete' && drawing) {
       event.preventDefault();
       remove(context, drawing);
     } else if (command && key === 'c' && drawing) {
