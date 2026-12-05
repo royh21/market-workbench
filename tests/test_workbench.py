@@ -1,0 +1,120 @@
+import io
+import json
+import tempfile
+import unittest
+from datetime import datetime
+from pathlib import Path
+from types import SimpleNamespace
+
+from market.indicators import DEFAULTS, calculate, settings
+from market.profile import volume_profile
+from market.provider import MarketData, NEW_YORK
+from market.server import Handler
+from market.storage import DrawingStore
+
+
+class InMemoryConnection:
+    def __init__(self, data):
+        self.inbound = io.BytesIO(data)
+        self.outbound = bytearray()
+
+    def makefile(self, mode, _):
+        if mode != "rb":
+            raise ValueError(mode)
+        return self.inbound
+
+    def sendall(self, data):
+        self.outbound.extend(data)
+
+
+class ApiTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.server = SimpleNamespace(
+            server_port=8765,
+            store=DrawingStore(self.root / "drawings.json"),
+            provider=MarketData(self.root / "cache.sqlite", demo_mode=True),
+        )
+
+    def request(self, path, method="GET", payload=None, host="localhost:8765"):
+        body = json.dumps(payload).encode() if payload is not None else b""
+        headers = [
+            f"{method} {path} HTTP/1.0",
+            f"Host: {host}",
+            "Content-Type: application/json",
+            f"Content-Length: {len(body)}",
+        ]
+        connection = InMemoryConnection(("\r\n".join(headers) + "\r\n\r\n").encode() + body)
+        Handler(connection, ("127.0.0.1", 0), self.server)
+        head, _, data = connection.outbound.partition(b"\r\n\r\n")
+        return int(head.split()[1]), json.loads(data)
+
+    def test_chart_indicators_and_profile(self):
+        status, chart = self.request("/api/chart/NASDAQ:AAPL?sma=3,10,20,50")
+        self.assertEqual(status, 200)
+        bars = chart["bars"]
+        self.assertGreater(len(bars), 200)
+        expected = sum(bar["close"] for bar in bars[-3:]) / 3
+        self.assertAlmostEqual(chart["indicators"]["rows"][-1]["sma1"], expected)
+        self.assertEqual(len(chart["indicators"]["ichimokuProjection"]), 25)
+        self.assertEqual(self.request("/api/chart/NASDAQ:AAPL?rsi=0")[0], 400)
+        self.assertEqual(self.request("/api/chart/NASDAQ:AAPL", host="example.com")[0], 403)
+        status, data = self.request(f"/api/profile/NASDAQ:AAPL?anchor={bars[-15]['timestamp']}")
+        self.assertEqual(status, 200)
+        self.assertEqual(len(data["bins"]), 24)
+
+    def test_drawing_crud_and_persistence(self):
+        path = "/api/drawings/NASDAQ:AAPL"
+        payload = {"name": "horizontalStraightLine", "points": [{"timestamp": 1700000000000, "value": 125}]}
+        for _ in range(31):
+            status, drawing = self.request(path, "POST", payload)
+            self.assertEqual(status, 201)
+        self.server.store = DrawingStore(self.root / "drawings.json")
+        self.assertEqual(len(self.request(path)[1]), 31)
+        self.assertEqual(self.request("/api/drawings/NYSE:IBM")[1], [])
+        item = f"{path}/{drawing['id']}"
+        payload["points"][0]["value"] = 150
+        self.assertEqual(self.request(item, "PUT", payload)[1]["points"][0]["value"], 150)
+        self.assertEqual(self.request(item, "DELETE")[0], 200)
+        self.assertEqual(len(self.request(path)[1]), 30)
+
+
+class AnalysisTests(unittest.TestCase):
+    def test_flat_market(self):
+        bars = [
+            {"timestamp": index, "low": 10, "high": 10, "close": 10, "volume": 2}
+            for index in range(250)
+        ]
+        row = calculate(bars, DEFAULTS)["rows"][-1]
+        self.assertEqual(row["rsi"], 50)
+        self.assertEqual(row["cci"], 0)
+        self.assertEqual(row["stochasticD"], 0)
+        self.assertEqual(row["spanA"], 10)
+        self.assertEqual(row["bandUpper"], 10)
+        self.assertRaises(ValueError, settings, {"rsi": ["-1"]})
+
+    def test_profile_conserves_volume(self):
+        bins = volume_profile([
+            {"low": 5, "high": 45, "volume": 1000},
+            {"low": 9, "high": 13, "volume": 200},
+            {"low": 10, "high": 10, "volume": 25},
+        ])
+        self.assertAlmostEqual(sum(bin["volume"] for bin in bins), 1225)
+
+    def test_extended_quote_uses_session_calendar_and_last_bar_date(self):
+        class FixtureMarket(MarketData):
+            def _request(self, path, **params):
+                if path == "calendar":
+                    return [{"date": "2025-11-28", "open": "09:30", "close": "13:00"}]
+                self.assert_trade_request = params
+                return {"trades": [{"p": 210, "t": "2025-11-28T19:42:00Z"}]}
+
+        provider = FixtureMarket(Path("unused"))
+        last_bar = datetime(2025, 11, 28, tzinfo=NEW_YORK)
+        bars = [{"timestamp": int(last_bar.timestamp() * 1000)}]
+        saturday = datetime(2025, 11, 29, 12, tzinfo=NEW_YORK)
+        self.assertEqual(provider._session("AAPL", saturday, bars)["price"], 210)
+        self.assertIn("T13:00", provider.assert_trade_request["start"])
+        self.assertIn("T19:59", provider.assert_trade_request["end"])

@@ -1,4 +1,5 @@
 import json
+import math
 import os
 import tempfile
 from pathlib import Path
@@ -7,7 +8,7 @@ from uuid import uuid4
 
 TOOLS = {
     "horizontalStraightLine": 1, "segment": 2, "fibonacciLine": 2,
-    "rectangle": 2, "priceRange": 2, "brush": None,
+    "rectangle": 2, "priceRange": 2, "brush": None, "volumeProfile": 1,
 }
 
 
@@ -29,8 +30,6 @@ class DrawingStore:
             return self._read()["symbols"].get(symbol, [])
 
     def save(self, symbol, drawing, drawing_id=None):
-        import math
-
         name = drawing.get("name")
         points = drawing.get("points")
         if not isinstance(name, str) or name not in TOOLS or not isinstance(points, list):
@@ -45,9 +44,9 @@ class DrawingStore:
             if not isinstance(point, dict):
                 raise ValueError("Invalid drawing point")
             timestamp, value = point.get("timestamp"), point.get("value")
-            if type(timestamp) is not int or timestamp <= 0:
+            if type(timestamp) is not int or not 0 < timestamp < 4102444800000:
                 raise ValueError("Timestamp must be a positive integer in milliseconds")
-            if type(value) not in (int, float) or not math.isfinite(value):
+            if type(value) not in (int, float) or not -1e12 <= value <= 1e12 or not math.isfinite(value):
                 raise ValueError("Price must be finite")
             anchors.append({"timestamp": timestamp, "value": value})
 

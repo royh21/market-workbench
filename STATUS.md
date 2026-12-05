@@ -1,25 +1,22 @@
 # Plan and handoff
 
-## Current milestone
+## Implemented
 
-- Local Git repository on main, ready for an upstream later.
-- One daily chart view with explicit exchange and ticker entry.
-- Loopback HTTP API for structured candles and drawing CRUD.
-- Versioned JSON drawing storage with an atomic replacement and a process-wide write lock. SQLite is used for the candle cache.
-- Browser wiring for basic drawings, price-range and rectangle overlays, moving averages, volume, RSI, CCI, and Bollinger Bands.
-- Synthetic demo mode and a provisional delayed SIP adapter.
+- Local Git repository. No upstream configured.
+- One daily chart for NYSE and Nasdaq. The Alpaca adapter verifies the listing exchange, uses the exchange calendar to keep regular-session bars, and fetches delayed after-hours trades independently.
+- SMA, Volume, Stochastic, RSI, CCI, Bollinger Bands, and Ichimoku. The UI and the analysis API share the Python calculations. The browser remembers indicator settings.
+- Fibonacci, horizontal lines, trendlines, rectangles, price and percentage range, brush, and anchored volume profile. Volume profile uses 24 price bins and approximates volume distribution using 30-minute bars. Demo mode uses synthetic data.
+- Local HTTP API for candles, indicator values, profile data, and drawing CRUD. The chart periodically picks up API edits. Drawing data is saved per exchange and ticker in one versioned JSON file. SQLite caches retrievable candles.
 
-## Verification
+## Verified in the development environment
 
-- Run `python3 -m compileall -q market`.
-- Storage smoke check passed with 31 drawings, two symbols, a new store instance, update, and deletion. The demo provider returned more than 200 candles.
-- HTTP smoke check is pending because the execution sandbox rejects socket creation.
-- Browser drawing interactions and actual delayed quotes still need verification. The development shell cannot resolve the CDN or provider hosts, and no Alpaca credentials were used.
+- Python compilation, frontend startup and drawing round trip with a stub chart adapter, and five Python regression tests.
+- The tests exercise the HTTP handler with in-memory connections, 31 drawings, per-symbol isolation, persistence across store instances, update and delete, indicator calculations, profile volume conservation, and an early-close after-hours fixture.
 
-## Next milestones
+## Acceptance and follow-up
 
-1. Open the browser demo and validate KLineChart rendering, brush and drag events, selection, update, and per-symbol restoration. Package the pinned chart asset locally when possible.
-2. Validate delayed SIP coverage with credentials. Use an exchange calendar for holidays and early closes, confirm regular-session OHLCV conventions, and validate symbol exchange metadata. The current adapter assumes a normal 16:00 ET close on weekdays.
-3. Add Stochastic and Ichimoku, editable indicator parameters, and indicator values in the analysis API. Compare values against reference charts. Refresh the plotted daily bar periodically while retaining the viewport.
-4. Implement anchored volume profile using verified lower-timeframe data, and label insufficient coverage. Add undo and drawing styles as the drawing workflow is tested.
-5. Define the Google Drive backup or sync workflow for drawings. Keep the cache local.
+1. Start the app on a machine that permits loopback sockets and can load KLineChart 10.1.1. Exercise zoom, anchoring, brush, edit, undo, indicator panes and cloud projection, and switching symbols. Confirm drawings added via the API appear on the chart.
+2. Start with locally configured Alpaca credentials. Validate asset lookup, calendar permissions, the delayed SIP feed, quote timestamps, regular-session OHLCV against a reference, and availability of the earliest anchored profile bar. Check a normal market day and an early close. The implementation derives historical regular candles from 30-minute bars and the current session from one-minute bars, so auction handling may differ from provider daily candles.
+3. Once needed, configure a one-writer Google Drive drawing backup. Keep the SQLite cache in a local directory or exclude it from sync. Watchlists are a later feature.
+
+The execution environment rejects binding loopback sockets and cannot resolve the chart CDN. No real Alpaca account was used in development. Browser and authenticated data acceptance remain open.

@@ -4,13 +4,14 @@ import os
 import re
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
+from .indicators import calculate, settings
 from .provider import MarketData
 from .storage import DrawingStore
 
 ROOT = Path(__file__).resolve().parents[1]
-ROUTE = re.compile(r"/api/(chart|drawings)/((?:NYSE|NASDAQ):[A-Z][A-Z0-9.-]{0,9})(?:/([a-f0-9-]{36}))?")
+ROUTE = re.compile(r"/api/(chart|drawings|profile)/((?:NYSE|NASDAQ):[A-Z][A-Z0-9.-]{0,9})(?:/([a-f0-9-]{36}))?")
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -46,7 +47,8 @@ class Handler(SimpleHTTPRequestHandler):
         if origin and origin != f"http://{self.headers['Host']}":
             self.respond(403, {"error": "Cross-origin requests are disabled."})
             return
-        match = ROUTE.fullmatch(urlsplit(self.path).path)
+        url = urlsplit(self.path)
+        match = ROUTE.fullmatch(url.path)
         if not match:
             self.respond(404, {"error": "Unknown endpoint."})
             return
@@ -54,7 +56,18 @@ class Handler(SimpleHTTPRequestHandler):
         store = self.server.store
         try:
             if self.command == "GET" and not drawing_id:
-                data = self.server.provider.chart(symbol) if resource == "chart" else store.list(symbol)
+                query = parse_qs(url.query)
+                if resource == "chart":
+                    params = settings(query)
+                    data = self.server.provider.chart(symbol)
+                    data["indicators"] = calculate(data["bars"], params)
+                elif resource == "profile":
+                    anchor = int(query.get("anchor", ["0"])[-1])
+                    if not 0 < anchor < 4102444800000:
+                        raise ValueError("A valid anchor timestamp in milliseconds is required.")
+                    data = self.server.provider.profile(symbol, anchor)
+                else:
+                    data = store.list(symbol)
                 self.respond(200, data)
             elif resource == "drawings" and self.command in {"POST", "PUT"}:
                 if (self.command == "PUT") != bool(drawing_id):
@@ -75,7 +88,7 @@ class Handler(SimpleHTTPRequestHandler):
                 self.respond(405, {"error": "Method unsupported for this endpoint."})
         except KeyError:
             self.respond(404, {"error": "Drawing or required data not found."})
-        except ValueError as error:
+        except (ValueError, OverflowError) as error:
             self.respond(400, {"error": str(error)})
         except (RuntimeError, OSError) as error:
             self.respond(503, {"error": str(error)})
@@ -88,7 +101,10 @@ def main():
     args = parser.parse_args()
     data = Path(os.environ.get("MARKET_WORKBENCH_DATA", ROOT / "data")).expanduser()
     with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
-        server.store = DrawingStore(data / ("demo-drawings.json" if args.demo else "drawings.json"))
+        drawings = data / "demo-drawings.json" if args.demo else Path(
+            os.environ.get("MARKET_WORKBENCH_DRAWINGS", data / "drawings.json")
+        ).expanduser()
+        server.store = DrawingStore(drawings)
         server.provider = MarketData(data / "candles.sqlite", demo_mode=args.demo)
         print(f"http://127.0.0.1:{server.server_port}", flush=True)
         server.serve_forever()

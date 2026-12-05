@@ -20,3 +20,6 @@ li { display: flex; align-items: center; justify-content: space-between; gap: .5
 #indicators { display: flex; flex-wrap: wrap; gap: .5rem; padding: .5rem; }
 @media (max-width: 750px) { main { grid-template-columns: 1fr; } aside { border-left: 0; border-top: 1px solid #344650; } }
 #indicators input { width: auto; margin-right: .35rem; }
+#indicators { display: grid; }
+#indicators > div { display: grid; grid-template-columns: 12rem 8rem; align-items: center; gap: .25rem; }
+#indicators > div > input { width: 100%; text-transform: none; }

@@ -1,14 +1,18 @@
+from contextlib import closing
 import hashlib
 import json
 import os
 import random
 import sqlite3
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time as clock_time, timedelta, timezone
+from functools import lru_cache
 from pathlib import Path
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
+
+from .profile import volume_profile
 
 NEW_YORK = ZoneInfo("America/New_York")
 
@@ -39,64 +43,164 @@ class MarketData:
         self.cache = Path(cache)
         self.demo_mode = demo_mode
 
-    def _request(self, path, **params):
+    def _request(self, path, *, trading=False, **params):
         key = os.environ.get("APCA_API_KEY_ID")
         secret = os.environ.get("APCA_API_SECRET_KEY")
         if not key or not secret:
             raise RuntimeError("Set Alpaca credentials or start with --demo.")
+        base = os.environ.get("APCA_TRADING_URL", "https://paper-api.alpaca.markets")
+        url = f"{base}/v2/{path}" if trading else f"https://data.alpaca.markets/v2/stocks/{path}"
         request = Request(
-            f"https://data.alpaca.markets/v2/stocks/{path}?{urlencode(params)}",
+            f"{url}?{urlencode(params)}",
             headers={"APCA-API-KEY-ID": key, "APCA-API-SECRET-KEY": secret},
         )
         with urlopen(request, timeout=15) as response:
             return json.load(response)
 
-    def _session(self, ticker, now):
-        # Use historical SIP trades so the cutoff is explicit.
-        day = now.astimezone(NEW_YORK)
-        close = day.replace(hour=16, minute=0, second=0, microsecond=0)
-        if day.weekday() >= 5 or day < close:
+    @lru_cache(maxsize=256)
+    def _ticker(self, symbol):
+        exchange, ticker = symbol.split(":")
+        asset = self._request(f"assets/{quote(ticker, safe='')}", trading=True)
+        if asset.get("exchange") != exchange:
+            raise ValueError(f"{ticker} is not listed on {exchange} in the provider's asset directory.")
+        return quote(asset["symbol"], safe="")
+
+    @lru_cache(maxsize=32)
+    def _calendar(self, first, last):
+        sessions = self._request("calendar", trading=True, start=first, end=last)
+        return {
+            session["date"]: (clock_time.fromisoformat(session["open"]),
+                              clock_time.fromisoformat(session["close"]))
+            for session in sessions
+        }
+
+    def _session(self, ticker, cutoff, bars):
+        if not bars:
             return None
-        end = min(day, close + timedelta(hours=4))
+        session_day = datetime.fromtimestamp(bars[-1]["timestamp"] / 1000, NEW_YORK).date()
+        date = session_day.isoformat()
+        hours = self._calendar(date, date).get(date)
+        if hours is None:
+            return None
+        close = datetime.combine(session_day, hours[1], NEW_YORK)
+        end = min(cutoff, datetime.combine(session_day, clock_time(20), NEW_YORK))
+        if end - close <= timedelta(microseconds=2):
+            return None
         trades = self._request(
-            f"{ticker}/trades", feed="sip", start=close.isoformat(),
-            end=end.isoformat(), sort="desc", limit=1,
+            f"{ticker}/trades", feed="sip", start=(close + timedelta(microseconds=1)).isoformat(),
+            end=(end - timedelta(microseconds=1)).isoformat(), sort="desc", limit=1,
         ).get("trades") or []
         if not trades:
             return None
         return {"price": trades[0]["p"], "timestamp": trades[0]["t"]}
+
+    def _bars(self, ticker, **params):
+        while True:
+            result = self._request(f"{ticker}/bars", feed="sip", limit=10000, **params)
+            for bar in result.get("bars") or []:
+                yield {
+                    "timestamp": int(datetime.fromisoformat(bar["t"]).timestamp() * 1000),
+                    "open": bar["o"], "high": bar["h"], "low": bar["l"],
+                    "close": bar["c"], "volume": bar["v"],
+                }
+            token = result.get("next_page_token")
+            if not token:
+                return
+            params["page_token"] = token
+
+    def _regular_bars(self, ticker, first, cutoff, *, timeframe="30Min"):
+        local_cutoff = cutoff.astimezone(NEW_YORK)
+        sessions = self._calendar(first.date().isoformat(), local_cutoff.date().isoformat())
+        for bar in self._bars(
+            ticker, timeframe=timeframe, adjustment="split",
+            start=first.isoformat(), end=cutoff.isoformat(),
+        ):
+            local = datetime.fromtimestamp(bar["timestamp"] / 1000, NEW_YORK)
+            hours = sessions.get(local.date().isoformat())
+            if hours and hours[0] <= local.time() < hours[1]:
+                yield bar
+
+    @staticmethod
+    def _daily_bars(regular):
+        days = {}
+        for bar in regular:
+            local = datetime.fromtimestamp(bar["timestamp"] / 1000, NEW_YORK)
+            midnight = int(local.replace(hour=0, minute=0, second=0, microsecond=0).timestamp() * 1000)
+            daily = days.get(midnight)
+            if daily is None:
+                days[midnight] = {**bar, "timestamp": midnight}
+            else:
+                daily["high"] = max(daily["high"], bar["high"])
+                daily["low"] = min(daily["low"], bar["low"])
+                daily["close"] = bar["close"]
+                daily["volume"] += bar["volume"]
+        return list(days.values())
 
     def chart(self, symbol):
         now = datetime.now(timezone.utc)
         if self.demo_mode:
             return {"bars": demo(symbol, now), "source": "Synthetic demo", "afterHours": None}
 
-        ticker = symbol.split(":")[1].replace(".", "-")
+        ticker = self._ticker(symbol)
         self.cache.parent.mkdir(parents=True, exist_ok=True)
-        with sqlite3.connect(self.cache) as db:
-            db.execute("CREATE TABLE IF NOT EXISTS candles (symbol TEXT PRIMARY KEY, updated REAL, bars TEXT)")
-            cached = db.execute("SELECT updated, bars FROM candles WHERE symbol = ?", (symbol,)).fetchone()
-            db.commit()
+        with closing(sqlite3.connect(self.cache)) as db, db:
+            db.execute("CREATE TABLE IF NOT EXISTS regular_candles (symbol TEXT PRIMARY KEY, updated REAL, bars TEXT)")
+            cached = db.execute("SELECT updated, bars FROM regular_candles WHERE symbol = ?", (symbol,)).fetchone()
         cutoff = now - timedelta(minutes=16)
-        if cached and time.time() - cached[0] < 60:
+        cutoff_day = cutoff.astimezone(NEW_YORK).replace(hour=0, minute=0, second=0, microsecond=0)
+        now_seconds = time.time()
+        if cached and now_seconds - cached[0] < 60:
             bars = json.loads(cached[1])
         else:
-            result = self._request(
-                f"{ticker}/bars", timeframe="1Day", feed="sip", adjustment="split",
-                start=(cutoff - timedelta(days=1100)).isoformat(), end=cutoff.isoformat(),
-                limit=1000,
+            cached_day = datetime.fromtimestamp(cached[0] - 16 * 60, NEW_YORK).date() if cached else None
+            same_day = cached_day == cutoff_day.date()
+            first = cutoff_day if same_day else cutoff_day - timedelta(days=1100)
+            past = [] if same_day else self._daily_bars(
+                self._regular_bars(ticker, first, cutoff_day - timedelta(microseconds=1))
             )
-            bars = [{
-                "timestamp": int(datetime.fromisoformat(bar["t"]).timestamp() * 1000),
-                "open": bar["o"], "high": bar["h"], "low": bar["l"],
-                "close": bar["c"], "volume": bar["v"],
-            } for bar in result.get("bars") or []]
-            with sqlite3.connect(self.cache) as db:
-                db.execute("REPLACE INTO candles VALUES (?, ?, ?)", (symbol, time.time(), json.dumps(bars)))
+            current = self._daily_bars(self._regular_bars(ticker, cutoff_day, cutoff, timeframe="1Min"))
+            midnight = int(cutoff_day.timestamp() * 1000)
+            history = [bar for bar in json.loads(cached[1]) if bar["timestamp"] < midnight] if same_day else []
+            bars = history + past + current
+            with closing(sqlite3.connect(self.cache)) as db, db:
+                db.execute(
+                    """INSERT INTO regular_candles VALUES (?, ?, ?)
+                    ON CONFLICT(symbol) DO UPDATE SET updated=excluded.updated, bars=excluded.bars
+                    WHERE excluded.updated >= regular_candles.updated""",
+                    (symbol, now_seconds, json.dumps(bars)),
+                )
+        after_hours = None
+        warning = None
         try:
-            after_hours = self._session(ticker, cutoff)
-            warning = None
+            after_hours = self._session(ticker, cutoff, bars)
         except OSError:
-            after_hours = None
             warning = "Extended-hours feed unavailable"
         return {"bars": bars, "source": "Alpaca SIP · delayed", "afterHours": after_hours, "warning": warning}
+
+    def profile(self, symbol, anchor):
+        cutoff = datetime.now(timezone.utc) - timedelta(minutes=16)
+        first = datetime.fromtimestamp(anchor / 1000, NEW_YORK)
+        if cutoff - first > timedelta(days=1100):
+            raise ValueError("Select an anchor within the last three years.")
+        if first > cutoff:
+            return {"bins": [], "notice": "The anchor is newer than the data cutoff."}
+        if self.demo_mode:
+            sample = []
+            for daily in demo(symbol, cutoff):
+                if daily["timestamp"] < anchor:
+                    continue
+                for step in range(4):
+                    spread = (daily["high"] - daily["low"]) / 4
+                    low = daily["low"] + step * spread
+                    sample.append({"low": low, "high": low + spread, "volume": daily["volume"] / 4})
+            return {"bins": volume_profile(sample), "notice": "Synthetic demo volume profile."}
+        end = cutoff - timedelta(minutes=30)
+        if first >= end:
+            return {"bins": [], "notice": "No completed intraday bars after this anchor yet."}
+        regular = list(self._regular_bars(self._ticker(symbol), first, end))
+        return {
+            "bins": volume_profile(regular),
+            "firstBar": regular[0]["timestamp"] if regular else None,
+            "lastBar": regular[-1]["timestamp"] if regular else None,
+            "notice": "Estimated from regular-session 30-minute bars. Volume is spread across each bar's price range.",
+        }
