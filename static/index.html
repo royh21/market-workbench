@@ -11,30 +11,42 @@
 <body>
   <header>
     <h1>Market Workbench</h1>
-    <form id="ticker-form">
+    <form id="ticker-form" novalidate>
       <label>Exchange <select id="exchange"><option>NASDAQ</option><option>NYSE</option></select></label>
-      <label>Ticker <input id="ticker" value="AAPL" pattern="[A-Za-z][A-Za-z0-9.\-]{0,9}" maxlength="10" required></label>
+      <label>Ticker <input id="ticker" value="AAPL" maxlength="10" required></label>
       <button>Open chart</button>
     </form>
   </header>
   <main>
     <section aria-label="Daily candlestick chart">
       <div id="tools">
-        <select id="drawing-tool" aria-label="Drawing tool">
-          <option value="horizontalStraightLine">Horizontal line</option>
-          <option value="segment">Trendline</option>
-          <option value="fibonacciLine">Fibonacci</option>
-          <option value="rectangle">Rectangle</option>
-          <option value="priceRange">Price range</option>
-          <option value="brush">Brush</option>
-          <option value="volumeProfile">Anchored volume profile</option>
-        </select>
-        <button id="draw">Draw</button>
-        <button id="cancel">Cancel drawing</button>
         <button id="undo">Undo</button>
         <details id="indicator-menu"><summary>Indicators</summary><div id="indicators"></div></details>
       </div>
-      <div id="chart"></div>
+      <div class="chart-workspace">
+        <nav id="drawing-toolbar" aria-label="Drawing tools">
+          <button type="button" data-tool="" title="Crosshair / select" aria-label="Crosshair / select" aria-pressed="true">✚</button>
+          <button type="button" data-tool="horizontalStraightLine" title="Horizontal line" aria-label="Horizontal line">━</button>
+          <button type="button" data-tool="segment" title="Trendline" aria-label="Trendline">╱</button>
+          <button type="button" data-tool="fibonacciLine" title="Fibonacci retracement" aria-label="Fibonacci retracement">Fib</button>
+          <button type="button" data-tool="rectangle" title="Rectangle" aria-label="Rectangle">▭</button>
+          <button type="button" data-tool="priceRange" title="Price range" aria-label="Price range">↕</button>
+          <button type="button" data-tool="brush" title="Brush" aria-label="Brush">✎</button>
+          <button type="button" data-tool="volumeProfile" title="Anchored volume profile" aria-label="Anchored volume profile">VP</button>
+        </nav>
+        <div id="chart"></div>
+      </div>
+      <dialog id="drawing-style">
+        <form id="drawing-style-form">
+          <h2>Edit drawing style</h2>
+          <label>Color <input name="color" type="color"></label>
+          <label>Thickness <input name="size" type="number" min="1" max="8" required></label>
+          <div class="dialog-buttons">
+            <button type="button" id="cancel-style">Cancel</button>
+            <button>Save</button>
+          </div>
+        </form>
+      </dialog>
       <p id="status" role="status"></p>
     </section>
     <aside>

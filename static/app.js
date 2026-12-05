@@ -1,4 +1,5 @@
-import { drawingPoints, registerDrawings } from './drawings.js';
+import { registerDrawings } from './drawings.js';
+import { installDrawingController } from './drawing-controller.js';
 import { installTickerKeys } from './ticker-keys.js';
 import { installIndicators } from './indicators.js';
 
@@ -12,6 +13,9 @@ async function request(path, method = 'GET', data) {
     headers: data ? { 'Content-Type': 'application/json' } : undefined,
     body: data ? JSON.stringify(data) : undefined,
   });
+  if (!response.headers.get('Content-Type')?.includes('application/json')) {
+    throw new Error('The local server returned an unexpected response. Restart it and try again.');
+  }
   const result = await response.json();
   if (!response.ok) throw new Error(result.error);
   return result;
@@ -22,16 +26,11 @@ function start(library) {
   registerDrawings(library, chart);
   chart.setTimezone('America/New_York');
   chart.setPeriod({ span: 1, type: 'day' });
-  const overlayGroup = 'saved-drawings';
   let active;
-  let draft;
   let loadNumber = 0;
   let lookupNumber = 0;
-  let drawingsNumber = 0;
-  let renderNumber = 0;
-  let undo = [];
   const chartData = (symbol, parameters) => request(`/api/chart/${symbol}?${parameters}`);
-  const path = symbol => `/api/drawings/${symbol}`;
+  const drawings = installDrawingController({ chart, getContext: () => active, request, status });
   let updateBar;
   chart.setDataLoader({
     subscribeBar: ({ symbol, callback }) => { updateBar = { symbol: symbol.ticker, callback }; },
@@ -65,88 +64,14 @@ function start(library) {
     element('source').textContent = data.source;
   }
 
-  function cancelDrawing() {
-    if (draft) chart.removeOverlay({ id: draft });
-    draft = undefined;
-  }
-
-  async function refreshDrawings(context, force = true) {
-    const sequence = ++drawingsNumber;
-    const drawings = await request(path(context.symbol));
-    if (active !== context || sequence !== drawingsNumber) return;
-    const fingerprint = JSON.stringify(drawings);
-    if (!force && context.fingerprint === fingerprint) return;
-    context.fingerprint = fingerprint;
-    const render = ++renderNumber;
-    chart.removeOverlay({ groupId: overlayGroup });
-    element('drawings').replaceChildren();
-    for (const drawing of drawings) {
-      const profile = drawing.name === 'volumeProfile';
-      chart.createOverlay({
-        ...drawing,
-        groupId: overlayGroup,
-        paneId: 'candle_pane',
-        onRightClick: () => true,
-        onPressedMoveEnd: ({ overlay }) => {
-          const itemPath = `${path(context.symbol)}/${drawing.id}`;
-          request(itemPath, 'PUT', {
-            name: drawing.name, points: drawingPoints(overlay, context.bars),
-          }).then(async () => {
-            if (active !== context) return;
-            undo.push(() => request(itemPath, 'PUT', drawing));
-            await refreshDrawings(context);
-          }).catch(error => {
-            status(error.message);
-            if (active === context) refreshDrawings(context).catch(failure => status(failure.message));
-          });
-        },
-      });
-      if (profile) {
-        request(`/api/profile/${context.symbol}?anchor=${drawing.points[0].timestamp}`).then(result => {
-          if (active !== context || render !== renderNumber) return;
-          chart.overrideOverlay({ id: drawing.id, extendData: result });
-          item.title = result.notice;
-          if (result.firstBar && result.firstBar - drawing.points[0].timestamp > 4 * 86400000) {
-            item.title += ' Intraday coverage begins after the anchor.';
-            item.firstChild.textContent += ' (partial)';
-          } else if (!result.bins.length) {
-            item.firstChild.textContent += ' (unavailable)';
-          }
-        }).catch(error => {
-          item.title = error.message;
-          item.firstChild.textContent += ' (unavailable)';
-        });
-      }
-      const item = document.createElement('li');
-      const label = [...element('drawing-tool').options].find(option => option.value === drawing.name);
-      item.append(label?.textContent ?? drawing.name);
-      const remove = document.createElement('button');
-      remove.textContent = 'Delete';
-      remove.onclick = async () => {
-        try {
-          await request(`${path(context.symbol)}/${drawing.id}`, 'DELETE');
-          if (active === context) {
-            undo.push(() => request(path(context.symbol), 'POST', drawing));
-            await refreshDrawings(context);
-          }
-        } catch (error) { status(error.message); }
-      };
-      item.append(remove);
-      element('drawings').append(item);
-    }
-  }
-
   async function openChart(symbol) {
     const sequence = ++loadNumber;
     status(`Loading ${symbol}…`);
     try {
       const data = await chartData(symbol, indicatorParameters);
       if (sequence !== loadNumber) return;
-      cancelDrawing();
-      chart.removeOverlay({ groupId: overlayGroup });
-      element('drawings').replaceChildren();
+      drawings.reset();
       active = { symbol, bars: data.bars, analysis: data.indicators };
-      undo = [];
       if (chart.getSymbol()?.ticker === symbol) chart.resetData();
       else chart.setSymbol({ ticker: symbol, pricePrecision: 2, volumePrecision: 0 });
       element('symbol').textContent = symbol;
@@ -167,24 +92,18 @@ function start(library) {
         if (active === context) marketCap.textContent = 'Unavailable';
       });
       updatePrices(data);
-      await refreshDrawings(active);
+      await drawings.refresh(active, true);
       if (sequence === loadNumber) status(data.bars.length ? '' : 'No daily bars returned.');
     } catch (error) {
       if (sequence === loadNumber) status(error.message);
     }
   }
 
-  element('ticker-form').onsubmit = event => {
-    event.preventDefault();
-    ++lookupNumber;
-    openChart(`${element('exchange').value}:${element('ticker').value.toUpperCase()}`);
-  };
-  element('cancel').onclick = cancelDrawing;
   installTickerKeys({
     input: element('ticker'), exchange: element('exchange'), form: element('ticker-form'),
     onEscape: () => {
       if (element('indicator-menu').open) element('indicator-menu').open = false;
-      else cancelDrawing();
+      else drawings.escape();
     },
     openTyped: async (ticker, exchange) => {
       const lookup = ++lookupNumber;
@@ -202,41 +121,8 @@ function start(library) {
     const menu = element('indicator-menu');
     if (menu.open && !menu.contains(event.target)) menu.open = false;
   });
-  element('undo').onclick = async () => {
-    const context = active;
-    const operation = undo.pop();
-    if (!operation) return;
-    try {
-      await operation();
-      if (active === context) await refreshDrawings(context);
-    } catch (error) { status(error.message); }
-  };
   element('refresh').onclick = () => {
-    if (active) refreshDrawings(active).catch(error => status(error.message));
-  };
-  element('draw').onclick = () => {
-    if (!active?.bars.length) return;
-    const context = active;
-    const name = element('drawing-tool').value;
-    cancelDrawing();
-    draft = chart.createOverlay({
-      name,
-      paneId: 'candle_pane',
-      onDrawEnd: ({ overlay }) => {
-        const points = drawingPoints(overlay, context.bars);
-        queueMicrotask(async () => {
-          chart.removeOverlay({ id: overlay.id });
-          if (draft === overlay.id) draft = undefined;
-          try {
-            const saved = await request(path(context.symbol), 'POST', { name, points });
-            if (active === context) {
-              undo.push(() => request(`${path(context.symbol)}/${saved.id}`, 'DELETE'));
-              await refreshDrawings(context);
-            }
-          } catch (error) { status(error.message); }
-        });
-      },
-    });
+    drawings.refresh(active, true).catch(error => status(error.message));
   };
 
   const indicatorParameters = installIndicators({
@@ -250,7 +136,7 @@ function start(library) {
       if (active !== context) throw new Error('Apply settings again on the current chart.');
       context.analysis = data.indicators;
       context.bars = data.bars;
-      cancelDrawing();
+      drawings.cancel();
       chart.resetData();
     },
   });
@@ -274,9 +160,7 @@ function start(library) {
     }
   }, 60_000);
   setInterval(() => {
-    if (active && !draft && !document.hidden) {
-      refreshDrawings(active, false).catch(error => status(error.message));
-    }
+    if (!document.hidden) drawings.refresh(active).catch(error => status(error.message));
   }, 5_000);
 }
 

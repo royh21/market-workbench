@@ -4,6 +4,7 @@ import os
 import tempfile
 from pathlib import Path
 from threading import Lock
+import re
 from uuid import uuid4
 
 TOOLS = {
@@ -50,7 +51,20 @@ class DrawingStore:
                 raise ValueError("Price must be finite")
             anchors.append({"timestamp": timestamp, "value": value})
 
-        entry = {"id": drawing_id or str(uuid4()), "name": name, "points": anchors}
+        identifier = drawing_id or drawing.get("id", str(uuid4()))
+        if not isinstance(identifier, str) or not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", identifier):
+            raise ValueError("Invalid drawing ID")
+        entry = {"id": identifier, "name": name, "points": anchors}
+        style = drawing.get("style")
+        if style is not None:
+            if not isinstance(style, dict):
+                raise ValueError("Invalid drawing style")
+            color, size = style.get("color"), style.get("size")
+            if not isinstance(color, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
+                raise ValueError("Drawing color must be a hex color")
+            if type(size) is not int or not 1 <= size <= 8:
+                raise ValueError("Drawing thickness must be from 1 to 8")
+            entry["style"] = {"color": color, "size": size}
         with self.lock:
             data = self._read()
             entries = data["symbols"].setdefault(symbol, [])
@@ -62,6 +76,8 @@ class DrawingStore:
                 else:
                     raise KeyError(drawing_id)
             else:
+                if any(existing["id"] == identifier for existing in entries):
+                    raise FileExistsError("Drawing ID already exists")
                 entries.append(entry)
             self._write(data)
         return entry

@@ -74,6 +74,24 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(data["currency"], "USD")
         self.assertGreater(data["marketCap"], 0)
 
+    def test_drawing_style_and_id_survive_restore(self):
+        path = "/api/drawings/NASDAQ:AAPL"
+        original = {
+            "name": "fibonacciLine",
+            "points": [{"timestamp": 1700000000000, "value": 125},
+                       {"timestamp": 1700100000000, "value": 140}],
+            "style": {"color": "#abcdef", "size": 3},
+        }
+        status, drawing = self.request(path, "POST", original)
+        self.assertEqual(status, 201)
+        self.assertEqual(drawing["style"], original["style"])
+        self.assertEqual(self.request(path, "POST", drawing)[0], 409)
+        target = f"{path}/{drawing['id']}"
+        self.assertEqual(self.request(target, "DELETE")[0], 200)
+        self.assertEqual(self.request(path, "POST", drawing), (201, drawing))
+        drawing["style"]["size"] = 9
+        self.assertEqual(self.request(target, "PUT", drawing)[0], 400)
+
     def test_drawing_crud_and_persistence(self):
         path = "/api/drawings/NASDAQ:AAPL"
         payload = {"name": "horizontalStraightLine", "points": [{"timestamp": 1700000000000, "value": 125}]}

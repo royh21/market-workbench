@@ -43,3 +43,19 @@ li { display: flex; align-items: center; justify-content: space-between; gap: .5
 }
 #indicators input[type=color] { width: 2.5rem; height: 1.8rem; padding: .15rem; }
 #indicators input[type=number] { width: 4rem; }
+.chart-workspace { position: relative; padding-left: 3rem; }
+#drawing-toolbar {
+  position: absolute; z-index: 2; top: .5rem; left: 0;
+  display: grid; gap: .25rem; padding: .25rem;
+  background: #192831; border: 1px solid #46616b; border-radius: .4rem;
+}
+#drawing-toolbar button { width: 2.1rem; height: 2.1rem; padding: 0; }
+#drawing-toolbar button[aria-pressed=true] { background: #315766; border-color: #78bdcc; }
+#drawings li.selected { background: #27434e; border-radius: .35rem; }
+#drawings li > button:first-child { flex: 1; text-align: left; }
+#drawing-style { color: inherit; background: #192831; border: 1px solid #46616b; border-radius: .5rem; }
+#drawing-style::backdrop { background: #0006; }
+#drawing-style form { display: grid; gap: .6rem; }
+#drawing-style form h2 { margin: 0; }
+#drawing-style input { width: 4rem; }
+.dialog-buttons { display: flex; justify-content: end; gap: .5rem; }

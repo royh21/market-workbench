@@ -109,6 +109,8 @@ class Handler(SimpleHTTPRequestHandler):
                 self.respond(200, {"deleted": drawing_id})
             else:
                 self.respond(405, {"error": "Method unsupported for this endpoint."})
+        except FileExistsError as error:
+            self.respond(409, {"error": str(error)})
         except KeyError:
             self.respond(404, {"error": "Drawing or required data not found."})
         except (ValueError, OverflowError) as error:

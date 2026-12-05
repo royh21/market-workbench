@@ -15,9 +15,16 @@
 - Floating indicator panel with persistent per-line style settings.
 - Optional Finnhub market-cap lookup, with synthetic values in demo mode.
 
+## Drawing workflow
+
+- Explicit Enter handling for ticker input and automatic exchange lookup.
+- Floating tool palette with crosshair selection, drawing style dialog, persistent styles, and drawing keyboard shortcuts.
+- Right-side Fibonacci labels and anchored profile bars that expand into available chart space.
+- HTTP regression coverage for deleting and restoring the same ID with its style intact.
+
 ## Verified in the development environment
 
-- Python compilation, frontend startup and drawing round trip with a stub chart adapter, and six Python regression tests.
+- Python compilation, frontend startup and drawing round trip with a stub chart adapter, and seven Python regression tests.
 - The tests exercise the HTTP handler with in-memory connections, 31 drawings, per-symbol isolation, persistence across store instances, update and delete, indicator calculations, profile volume conservation, and an early-close after-hours fixture.
 
 ## Acceptance and follow-up

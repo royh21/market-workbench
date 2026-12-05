@@ -1,0 +1,234 @@
+import { drawingAppearance, drawingPoints, overlayName } from './drawings.js';
+import { isEditing } from './ticker-keys.js';
+
+export function installDrawingController({ chart, getContext, request, status }) {
+  const toolbar = document.getElementById('drawing-toolbar');
+  const list = document.getElementById('drawings');
+  const dialog = document.getElementById('drawing-style');
+  const styleForm = document.getElementById('drawing-style-form');
+  const tools = [...toolbar.querySelectorAll('[data-tool]')];
+  const names = new Map(tools.map(button => [button.dataset.tool, button.title]));
+  const groupId = 'saved-drawings';
+  const endpoint = context => `/api/drawings/${context.symbol}`;
+  let draft;
+  let selected;
+  let clipboard;
+  let history = [];
+  let drawings = [];
+  let requestNumber = 0;
+  let renderNumber = 0;
+  let pending = false;
+  let editing;
+  let dragging = false;
+
+  function select(id) {
+    selected = id;
+    for (const item of list.children) item.classList.toggle('selected', item.dataset.id === id);
+  }
+
+  function crosshair() {
+    if (draft) chart.removeOverlay({ id: draft });
+    draft = undefined;
+    tools.forEach(button => button.setAttribute('aria-pressed', String(!button.dataset.tool)));
+  }
+
+  function reset() {
+    ++requestNumber;
+    ++renderNumber;
+    crosshair();
+    chart.removeOverlay({ groupId });
+    list.replaceChildren();
+    selected = undefined;
+    drawings = [];
+    history = [];
+    dragging = false;
+    if (dialog.open) dialog.close();
+  }
+
+  async function mutate(context, action) {
+    if (pending || !context) return;
+    pending = true;
+    try {
+      const inverse = await action();
+      if (getContext() !== context) return;
+      if (inverse) history.push(inverse);
+      await refresh(context, true);
+    } catch (error) {
+      status(error.message);
+      if (getContext() === context) await refresh(context, true).catch(() => {});
+    } finally {
+      pending = false;
+    }
+  }
+
+  function create(context, drawing) {
+    return mutate(context, async () => {
+      const saved = await request(endpoint(context), 'POST', drawing);
+      if (getContext() === context) selected = saved.id;
+      return () => request(`${endpoint(context)}/${saved.id}`, 'DELETE');
+    });
+  }
+
+  function update(context, before, after) {
+    return mutate(context, async () => {
+      const path = `${endpoint(context)}/${before.id}`;
+      await request(path, 'PUT', after);
+      return () => request(path, 'PUT', before);
+    });
+  }
+
+  function remove(context, drawing) {
+    return mutate(context, async () => {
+      await request(`${endpoint(context)}/${drawing.id}`, 'DELETE');
+      return () => request(endpoint(context), 'POST', drawing);
+    });
+  }
+
+  function undo() {
+    const context = getContext();
+    if (draft) {
+      crosshair();
+      return;
+    }
+    const inverse = history.at(-1);
+    if (!inverse) return;
+    return mutate(context, async () => {
+      await inverse();
+      if (getContext() === context) history.pop();
+    });
+  }
+
+  function edit(context, drawing) {
+    select(drawing.id);
+    editing = { context, drawing };
+    styleForm.elements.color.value = drawing.style?.color ?? '#53c6ba';
+    styleForm.elements.size.value = drawing.style?.size ?? 1;
+    if (!dialog.open) dialog.showModal();
+  }
+
+  styleForm.addEventListener('submit', event => {
+    event.preventDefault();
+    if (!editing) return;
+    const { context, drawing } = editing;
+    const style = { color: styleForm.elements.color.value, size: Number(styleForm.elements.size.value) };
+    dialog.close();
+    if (context === getContext()) update(context, drawing, { ...drawing, style });
+  });
+  document.getElementById('cancel-style').onclick = () => dialog.close();
+  document.getElementById('undo').onclick = undo;
+
+  function addDrawing(context, drawing, render) {
+    const id = drawing.id;
+    const choose = () => { select(id); return false; };
+    const openEditor = () => { dragging = false; edit(context, drawing); return true; };
+    chart.createOverlay({
+      id, points: drawing.points, name: overlayName(drawing.name),
+      groupId, paneId: 'candle_pane', styles: drawingAppearance(drawing),
+      onClick: choose,
+      onSelected: choose,
+      onRightClick: openEditor,
+      onPressedMoveStart: () => { dragging = true; select(id); },
+      onPressedMoveEnd: ({ overlay }) => {
+        dragging = false;
+        update(context, drawing, { ...drawing, points: drawingPoints(overlay, context.bars) });
+      },
+    });
+    const item = document.createElement('li');
+    item.dataset.id = id;
+    const label = document.createElement('button');
+    label.textContent = names.get(drawing.name) ?? drawing.name;
+    label.onclick = choose;
+    label.oncontextmenu = event => { event.preventDefault(); openEditor(); };
+    const removeButton = document.createElement('button');
+    removeButton.textContent = 'Delete';
+    removeButton.onclick = () => remove(context, drawing);
+    item.append(label, removeButton);
+    list.append(item);
+    if (drawing.name === 'volumeProfile') {
+      const anchor = drawing.points[0].timestamp;
+      request(`/api/profile/${context.symbol}?anchor=${anchor}`).then(result => {
+        if (render !== renderNumber || getContext() !== context) return;
+        chart.overrideOverlay({ id, extendData: result });
+        label.title = result.notice;
+        if (!result.bins.length) label.textContent += ' (unavailable)';
+        else if (result.firstBar && result.firstBar - anchor > 4 * 86400000) label.textContent += ' (partial)';
+      }).catch(error => {
+        label.title = error.message;
+        label.textContent += ' (unavailable)';
+      });
+    }
+  }
+
+  async function refresh(context, force = false) {
+    if (!context || (!force && (draft || pending || dragging || dialog.open))) return;
+    const sequence = ++requestNumber;
+    const next = await request(endpoint(context));
+    if (getContext() !== context || sequence !== requestNumber || (!force && (draft || pending || dragging || dialog.open))) return;
+    if (!force && JSON.stringify(next) === JSON.stringify(drawings)) return;
+    drawings = next;
+    const render = ++renderNumber;
+    const restoreSelection = selected;
+    chart.removeOverlay({ groupId });
+    list.replaceChildren();
+    drawings.forEach(drawing => addDrawing(context, drawing, render));
+    select(drawings.some(drawing => drawing.id === restoreSelection) ? restoreSelection : undefined);
+  }
+
+  tools.forEach(button => {
+    button.onclick = () => {
+      crosshair();
+      const context = getContext();
+      const name = button.dataset.tool;
+      if (!name || !context?.bars.length || pending) return;
+      select(undefined);
+      tools.forEach(tool => tool.setAttribute('aria-pressed', String(tool === button)));
+      draft = chart.createOverlay({
+        name: overlayName(name), paneId: 'candle_pane', styles: drawingAppearance({}),
+        onDrawEnd: ({ overlay }) => {
+          const points = drawingPoints(overlay, context.bars);
+          queueMicrotask(() => {
+            if (draft === overlay.id) crosshair();
+            if (context === getContext()) create(context, { name, points });
+          });
+        },
+      });
+      if (!draft) {
+        crosshair();
+        status('The drawing tool could not start.');
+      }
+    };
+  });
+
+  document.getElementById('chart').addEventListener('contextmenu', event => event.preventDefault());
+  document.addEventListener('keydown', event => {
+    if (event.defaultPrevented || event.isComposing || isEditing(event.target) || dialog.open) return;
+    const context = getContext();
+    const drawing = drawings.find(item => item.id === selected);
+    const command = event.ctrlKey || event.metaKey;
+    const key = event.key.toLowerCase();
+    if (command && key === 'z' && !event.shiftKey) {
+      event.preventDefault();
+      undo();
+    } else if (!command && event.key === 'Delete' && drawing) {
+      event.preventDefault();
+      remove(context, drawing);
+    } else if (command && key === 'c' && drawing) {
+      event.preventDefault();
+      const { name, points, style } = drawing;
+      clipboard = { name, points, style, reference: context.bars.at(-1)?.close };
+    } else if (command && key === 'v' && clipboard && context) {
+      event.preventDefault();
+      const { name, points, style, reference } = clipboard;
+      const last = context.bars.at(-1)?.close;
+      const scale = last && reference ? last / reference : 1;
+      create(context, {
+        name, style,
+        points: points.map(point => ({ ...point, value: point.value * scale + (last ?? 0) * .005 })),
+      });
+    }
+  });
+  return {
+    reset, refresh, cancel: crosshair,
+    escape() { if (draft) crosshair(); else select(undefined); },
+  };
+}
