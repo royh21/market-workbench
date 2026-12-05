@@ -34,7 +34,7 @@ Install [cloudflared](https://developers.cloudflare.com/cloudflare-one/networks/
 python3 -m market.share
 ```
 
-The launcher starts a separate market-data instance and verifies the temporary Cloudflare URL before displaying the link and registration code. The share uses the configured market feed and its own accounts and drawings in `data/shared`. Send the link and code to your friend. They create a Workbench account in their browser. Ctrl+C closes the tunnel and shared instance.
+The launcher starts a separate market-data instance and verifies the temporary Cloudflare URL before printing a single share link with the invitation code embedded in it. The share uses the configured market feed and its own accounts and drawings in `data/shared`. Send the full link to your friend. They create a Workbench account in their browser. Ctrl+C closes the tunnel and shared instance. Startup and request logs are saved in the shared data directory.
 
 ## Share through Cloudflare Tunnel
 

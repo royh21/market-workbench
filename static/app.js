@@ -249,6 +249,11 @@ function start(library) {
 
 window.addEventListener('DOMContentLoaded', () => {
   const form = element('account-form');
+  const invite = new URLSearchParams(window.location.hash.slice(1)).get('invite');
+  if (invite) {
+    form.elements.invite.value = invite;
+    window.history.replaceState(null, '', window.location.pathname + window.location.search);
+  }
   const feedback = element('account-status');
   function showWorkspace(email) {
     document.body.classList.remove('signed-out');

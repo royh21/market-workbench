@@ -12,7 +12,8 @@ import sys
 from pathlib import Path
 from queue import Empty, Queue
 from threading import Thread
-from urllib.error import URLError
+from time import monotonic
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import urlopen
 
@@ -26,13 +27,39 @@ def free_port():
         return listener.getsockname()[1]
 
 
-def collect_url(stream, urls):
-    for line in stream:
-        match = HOST_PATTERN.search(line)
-        if match:
-            urls.put(match[0])
-        print(line, end="", file=sys.stderr, flush=True)
-    urls.put(None)
+def collect_url(stream, urls, log):
+    announced = False
+    try:
+        for line in stream:
+            log.write(line)
+            match = HOST_PATTERN.search(line)
+            if match and not announced:
+                urls.put(match[0])
+                announced = True
+    finally:
+        urls.put(None)
+
+
+def wait_for_share(url, server, tunnel, timeout=90):
+    deadline = monotonic() + timeout
+    failure = "Cloudflare did not return the Workbench invitation screen."
+    while monotonic() < deadline:
+        if server.poll() is not None or tunnel.poll() is not None:
+            return "Workbench or cloudflared exited during startup."
+        try:
+            with urlopen(url + "/api/account/session", timeout=4) as response:
+                payload = json.load(response)
+                if isinstance(payload, dict) and payload.get("inviteRequired") is True:
+                    return None
+        except HTTPError as error:
+            failure = f"The tunnel returned HTTP {error.code}."
+        except (URLError, OSError, ValueError) as error:
+            failure = f"The tunnel did not respond successfully ({error})."
+        try:
+            server.wait(timeout=1)
+        except subprocess.TimeoutExpired:
+            continue
+    return failure
 
 
 def stop(process):
@@ -58,58 +85,61 @@ def main():
     except OSError as error:
         parser.exit(1, f"Could not open a local port: {error.strerror}. Run from your host terminal.\n")
     local = f"http://127.0.0.1:{port}"
-    tunnel = subprocess.Popen(
-        [executable, "tunnel", "--url", local],
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-    )
-    server = None
-    try:
-        urls = Queue()
-        Thread(target=collect_url, args=(tunnel.stdout, urls), daemon=True).start()
+    log_dir = args.data.resolve()
+    log_dir.mkdir(parents=True, exist_ok=True)
+    tunnel_path = log_dir / "cloudflared.log"
+    server_path = log_dir / "server.log"
+
+    def fail(message):
+        parser.exit(1, f"{message} Logs: {tunnel_path} and {server_path}\n")
+
+    tunnel = server = None
+    reader = None
+    with tunnel_path.open("w", buffering=1) as tunnel_log, server_path.open("w", buffering=1) as server_log:
         try:
-            url = urls.get(timeout=45)
-        except Empty:
-            url = None
-        if not url:
-            parser.exit(1, "Cloudflare did not return a Quick Tunnel URL. See its output above.\n")
-        code = secrets.token_urlsafe(18)
-        environment = {
-            **os.environ,
-            "MARKET_WORKBENCH_DATA": str(args.data.resolve()),
-            "MARKET_WORKBENCH_DRAWINGS": str((args.data / "drawings.json").resolve()),
-            "MARKET_WORKBENCH_SIGNUP_CODE": code,
-        }
-        server = subprocess.Popen([
-            sys.executable, "-m", "market.server", "--port", str(port),
-            "--tunnel-host", urlsplit(url).hostname,
-        ], env=environment)
-        for _ in range(45):
-            if server.poll() is not None or tunnel.poll() is not None:
-                parser.exit(1, "Workbench or the tunnel stopped during startup.\n")
+            tunnel = subprocess.Popen(
+                [executable, "tunnel", "--protocol", "http2", "--url", local],
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+            )
+            urls = Queue()
+            reader = Thread(target=collect_url, args=(tunnel.stdout, urls, tunnel_log), daemon=True)
+            reader.start()
             try:
-                with urlopen(url + "/api/account/session", timeout=2) as response:
-                    if json.load(response).get("inviteRequired") is True:
-                        break
-            except (URLError, OSError, ValueError):
-                pass
-            try:
-                server.wait(timeout=1)
-            except subprocess.TimeoutExpired:
-                continue
-        else:
-            parser.exit(1, "Could not verify the invitation screen through the public URL.\n")
-        print(f"Workbench link: {url}\nInvitation code: {code}", flush=True)
-        print("Stop sharing with Ctrl+C.", flush=True)
-        while server.poll() is None and tunnel.poll() is None:
-            try:
-                server.wait(timeout=1)
-            except subprocess.TimeoutExpired:
-                continue
-    except KeyboardInterrupt:
-        pass
-    finally:
-        stop(tunnel)
-        stop(server)
+                url = urls.get(timeout=60)
+            except Empty:
+                url = None
+            if not url:
+                fail("Cloudflare did not return a Quick Tunnel URL.")
+
+            code = secrets.token_urlsafe(18)
+            environment = {
+                **os.environ,
+                "MARKET_WORKBENCH_DATA": str(log_dir),
+                "MARKET_WORKBENCH_DRAWINGS": str(log_dir / "drawings.json"),
+                "MARKET_WORKBENCH_SIGNUP_CODE": code,
+            }
+            server = subprocess.Popen([
+                sys.executable, "-m", "market.server", "--port", str(port),
+                "--tunnel-host", urlsplit(url).hostname,
+            ], env=environment, stdout=server_log, stderr=subprocess.STDOUT)
+            failure = wait_for_share(url, server, tunnel)
+            if failure:
+                fail(failure)
+
+            print(f"{url}/#invite={code}", flush=True)
+            while server.poll() is None and tunnel.poll() is None:
+                try:
+                    server.wait(timeout=1)
+                except subprocess.TimeoutExpired:
+                    continue
+            fail("Workbench or cloudflared stopped. Sharing has ended.")
+        except KeyboardInterrupt:
+            pass
+        finally:
+            stop(tunnel)
+            stop(server)
+            if reader:
+                reader.join(timeout=2)
 
 
 if __name__ == "__main__":
