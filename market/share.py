@@ -16,6 +16,7 @@ from urllib.error import URLError
 from urllib.parse import urlsplit
 from urllib.request import urlopen
 
+LOCAL_CONNECTOR = Path(__file__).resolve().parents[1] / "data" / "bin" / "cloudflared"
 HOST_PATTERN = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com\b")
 
 
@@ -48,11 +49,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data", type=Path, default=Path("data/shared"))
     args = parser.parse_args()
-    executable = shutil.which("cloudflared")
+    executable = shutil.which("cloudflared") or shutil.which(str(LOCAL_CONNECTOR))
     if not executable:
         parser.exit(1, "Install cloudflared and place it on PATH before starting Workbench sharing.\n")
 
-    port = free_port()
+    try:
+        port = free_port()
+    except OSError as error:
+        parser.exit(1, f"Could not open a local port: {error.strerror}. Run from your host terminal.\n")
     local = f"http://127.0.0.1:{port}"
     tunnel = subprocess.Popen(
         [executable, "tunnel", "--url", local],
