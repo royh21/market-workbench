@@ -143,11 +143,23 @@ class Handler(SimpleHTTPRequestHandler):
             self.respond(503, {"error": str(error)})
 
 
+def load_local_credentials(path):
+    if not path.is_file():
+        return
+    keys = {"APCA_API_KEY_ID", "APCA_API_SECRET_KEY"}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        name, separator, value = line.partition("=")
+        if separator and name.strip() in keys and value.strip():
+            os.environ.setdefault(name.strip(), value.strip())
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--demo", action="store_true")
     parser.add_argument("--port", type=int, default=8765)
     args = parser.parse_args()
+    if not args.demo:
+        load_local_credentials(ROOT / ".env")
     data = Path(os.environ.get("MARKET_WORKBENCH_DATA", ROOT / "data")).expanduser()
     with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
         drawings = data / "demo-drawings.json" if args.demo else Path(
