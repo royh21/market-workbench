@@ -3,8 +3,17 @@ const FIBONACCI_LEVELS = [
   [.618, '#facc15'], [.786, '#ffffff'], [1, '#ffffff'],
 ];
 
+const DRAWING_DEFAULTS = {
+  segment: { color: '#3b82f6', size: 1 },
+  horizontalStraightLine: { color: '#fb923c', size: 3 },
+};
+
+export function drawingStyle(drawing) {
+  return drawing.style ?? DRAWING_DEFAULTS[drawing.name] ?? { color: '#53c6ba', size: 1 };
+}
+
 export function drawingAppearance(drawing) {
-  const { color, size } = drawing.style ?? { color: '#53c6ba', size: 1 };
+  const { color, size } = drawingStyle(drawing);
   return {
     line: { color, size },
     rect: { color: `${color}22`, borderColor: color, borderSize: size },

@@ -1,4 +1,4 @@
-import { drawingAppearance, drawingPoints, overlayName } from './drawings.js';
+import { drawingAppearance, drawingPoints, drawingStyle, overlayName } from './drawings.js';
 import { isEditing } from './ticker-keys.js';
 
 export function installDrawingController({ chart, getContext, request, status }) {
@@ -117,8 +117,9 @@ export function installDrawingController({ chart, getContext, request, status })
   function edit(context, drawing) {
     select(drawing.id);
     editing = { context, drawing };
-    styleForm.elements.color.value = drawing.style?.color ?? '#53c6ba';
-    styleForm.elements.size.value = drawing.style?.size ?? 1;
+    const { color, size } = drawingStyle(drawing);
+    styleForm.elements.color.value = color;
+    styleForm.elements.size.value = size;
     if (!dialog.open) dialog.showModal();
   }
 
@@ -213,7 +214,7 @@ export function installDrawingController({ chart, getContext, request, status })
       select(undefined);
       tools.forEach(tool => tool.setAttribute('aria-pressed', String(tool === button)));
       draft = chart.createOverlay({
-        name: overlayName(name), paneId: 'candle_pane', styles: drawingAppearance({}),
+        name: overlayName(name), paneId: 'candle_pane', styles: drawingAppearance({ name }),
         onDrawEnd: ({ overlay }) => {
           const points = drawingPoints(overlay, context.bars);
           queueMicrotask(() => {
