@@ -27,6 +27,7 @@ async function request(path, method = 'GET', data) {
 
 function start(library) {
   const chart = library.init('chart', { styles: 'dark' });
+  chart.setStyles({ candle: { bar: { compareRule: 'current_open' } } });
   registerDrawings(library, chart);
   enableTimeAxisWheel(chart, element('chart'));
   chart.setTimezone('America/New_York');
